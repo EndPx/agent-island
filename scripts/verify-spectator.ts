@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 
-const result = spawn(process.execPath, ['--test', 'tests/anvil.test.ts'], {
+const file = process.argv[2] === '--sepolia-fixture' ? 'tests/sepolia-viewer.test.ts' : 'tests/anvil.test.ts';
+const result = spawn(process.execPath, ['--test', file], {
   env: { ...process.env, SPECTATOR_BROWSER: '1',
     PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? resolve('.local/playwright') },
   stdio: 'inherit',

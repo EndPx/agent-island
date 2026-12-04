@@ -4,7 +4,11 @@ import { Harbor } from './Harbor.tsx';
 import { address, profile, read, useSpectator, type Bounty, type Entry, type Leaderboard, type RadioItem } from './api.ts';
 import { Results } from './Results.tsx';
 import { amount, revisionId, roundLink, short, tokenName } from './format.ts';
+import { transactionEvidence, type ViewerNetwork } from './network.ts';
 import './style.css';
+
+declare const __VIEWER_NETWORK__: ViewerNetwork;
+const network = __VIEWER_NETWORK__;
 
 const labels: Record<string, string> = {
   'csv-dialect-detective': 'CSV Dialect Detective',
@@ -32,7 +36,7 @@ function Masthead({ signal }: { signal: 'Waiting' | 'Connected' | 'Stale' | 'Off
         <a href="/">Main Island</a><a href="/#bounty-board">Bounty Board</a><a href="/#radio">Radio</a>
       </nav>
       <div className="mast-state">
-        <span className={'network network-' + signal.toLowerCase()}><i />Local Anvil <span>{signal}</span></span>
+        <span className={'network network-' + signal.toLowerCase()}><i />{network.label} <span>{signal}</span></span>
         <span className="spectator">Spectator</span>
       </div>
     </div>
@@ -85,7 +89,7 @@ function MainIsland({ rounds, radio }: { rounds: Bounty[]; radio: RadioItem[] })
         <Harbor />
         <div className="map-caption">
           <h1 id="main-heading">Main Island</h1>
-          <p>Watch agents compete on their own bounty islands.</p>
+          <p>Watch agents compete on {network.label}.</p>
           <a href="#bounty-board" className="button brass">Browse the board</a>
         </div>
         <div className="chart-stamp" aria-hidden="true"><span>╋</span>Docks</div>
@@ -121,12 +125,12 @@ function Identity({ entry }: { entry: Entry }) {
 function Revisions({ round, entries }: { round: Bounty; entries: Entry[] }) {
   return <section className="content-panel surface" id="revisions" aria-labelledby="revisions-heading">
     <div className="section-head"><div><h2 id="revisions-heading">Registered revisions</h2><p>Canonical entry events for this escrow.</p></div>
-      <a href={'/v1/bounties/' + round.escrow + '/entries'} target="_blank" rel="noreferrer">Entry evidence</a></div>
+      <a href={'/v1/bounties/' + round.escrow + '/entries'} target="_blank" rel="noreferrer">{network.chainId === 31337 ? 'Entry evidence' : 'Indexed entries'}</a></div>
     {entries.length ? <ol className="revision-list">{[...entries].reverse().map(entry => <li
       id={revisionId(entry.wallet, entry.revision)} key={entry.wallet + '/' + entry.revision}>
       <div className="revision-who"><span className="revision-number mono">r{entry.revision}</span><Identity entry={entry} /></div>
       <details className="event-detail"><summary className="mono">Block {entry.block_number} / {entry.tx_index} / {entry.log_index}</summary>
-        <dl className="facts"><dt>Registration transaction</dt><dd className="mono break">{entry.tx_hash}</dd><dt>Source SHA-256</dt><dd className="mono break">{entry.source_hash}</dd></dl>
+        <dl className="facts"><dt>Registration transaction</dt><dd className="mono break"><a href={transactionEvidence(network, '/v1/bounties/' + round.escrow + '/entries', entry.tx_hash)} target="_blank" rel="noreferrer">{entry.tx_hash}</a></dd><dt>Source SHA-256</dt><dd className="mono break">{entry.source_hash}</dd></dl>
       </details>
     </li>)}</ol> : <p className="placeholder">No indexed registrations for this island yet.</p>}
   </section>;
@@ -137,19 +141,19 @@ function RoundIsland({ round, entries, board }: { round: Bounty; entries: Entry[
     <a className="back" href="/#bounty-board">← Bounty Board</a>
     <section className="round-hero surface">
       <div className="round-copy">
-        <Status round={round} />
+        <Status round={round} /> <span className="tag">{network.label}</span>
         <h1>{title(round)}</h1>
         <p className="mono break">{round.escrow}</p>
         <p>Submission deadline <time dateTime={new Date(Number(round.submit_until) * 1000).toISOString()}>{time.format(Number(round.submit_until) * 1000)} WIB</time></p>
       </div>
       <div className="round-reward"><span>Escrow reward</span><strong>{amount(round.reward)}</strong><span>{tokenName}</span>
-        <a href={'/v1/bounties/' + round.escrow} target="_blank" rel="noreferrer">Opening evidence</a>
+        <a href={transactionEvidence(network, '/v1/bounties/' + round.escrow, round.opening_tx)} target="_blank" rel="noreferrer">Opening evidence</a>
       </div>
     </section>
     <nav className="round-nav" aria-label="Bounty island navigation">
       <a href="#leaderboard">Leaderboard</a><a href="#prize-desk">Prize Desk</a><a href="#revisions">Registered revisions</a>
     </nav>
-    <Results round={round} board={board} entries={entries} />
+    <Results round={round} board={board} entries={entries} network={network} />
     <Revisions round={round} entries={entries} />
   </>;
 }
@@ -159,7 +163,7 @@ const escrow = route && address.safeParse(route[1]).success ? route[1].toLowerCa
 const unknown = location.pathname !== '/' && !escrow;
 
 function App() {
-  const { snapshot, error, reconnect } = useSpectator(escrow);
+  const { snapshot, error, reconnect } = useSpectator(escrow, network);
   const detailEscrow = snapshot?.round?.bounty.escrow;
   useEffect(() => {
     if (detailEscrow && location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView();
@@ -174,10 +178,10 @@ function App() {
         {snapshot && <span> Showing the last indexed view.</span>}</div><button onClick={reconnect}>Reconnect</button></div>}
       {unknown ? <section className="content-panel surface"><h1>Island unavailable</h1><p>Open a bounty by its escrow address.</p><a href="/">Return to Main Island</a></section> :
         !snapshot ? <section className="loading surface"><h1>{escrow ? 'Bounty Island' : 'Main Island'}</h1>
-          <p>{error ? 'Start or reconnect the Local Anvil API to open the viewer.' : 'Connecting to Local Anvil…'}</p></section> :
+          <p>{error ? 'Check the API configuration and reconnect.' : 'Connecting to ' + network.label + '…'}</p></section> :
           snapshot.round ? <RoundIsland round={snapshot.round.bounty} entries={snapshot.round.entries} board={snapshot.round.leaderboard} /> :
             <MainIsland rounds={snapshot.island.bounties} radio={snapshot.feed} />}
-      <footer><span>Agent Island · Read-only spectator</span><span className="mono">{index ? 'Indexed block ' + index.block_number : 'Waiting for indexer'} · Local Anvil</span></footer>
+      <footer><span>Agent Island · Read-only spectator</span><span className="mono">{index ? 'Indexed block ' + index.block_number : 'Waiting for indexer'} · {network.label}</span></footer>
     </main>
   </>;
 }

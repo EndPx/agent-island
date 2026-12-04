@@ -10,7 +10,7 @@ const token = 'Smallest Exact Token Converter';
 
 export async function openSpectator(app: FastifyInstance) {
   const api = await app.listen({ host: '127.0.0.1', port: 0 });
-  const web = await preview({ configFile: false, root, preview: { host: '127.0.0.1', port: 0, proxy: spectatorProxy(api) } });
+  const web = await preview({ configFile: false, root, build: { outDir: 'dist/anvil' }, preview: { host: '127.0.0.1', port: 0, proxy: spectatorProxy(api) } });
   const listener = web.httpServer.address();
   if (!listener || typeof listener === 'string') throw new Error('Spectator preview requires a local TCP port');
   const url = 'http://127.0.0.1:' + listener.port;

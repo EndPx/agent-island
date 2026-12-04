@@ -10,10 +10,12 @@
     "dev": "node apps/api/main.ts",
     "test:anvil": "node tests/contract-trace.ts && node --test tests/anvil.test.ts tests/fixture-projection.test.ts",
     "test:ens-fork": "node --test tests/ens-fork.test.ts",
-    "web": "vite --config apps/web/vite.config.ts",
-    "build:web": "vite build --config apps/web/vite.config.ts",
-    "preview:web": "vite preview --config apps/web/vite.config.ts",
-    "test:spectator": "npm run build:web && node scripts/verify-spectator.ts"
+    "web": "vite --config apps/web/vite.config.ts --mode anvil",
+    "build:web": "vite build --config apps/web/vite.config.ts --mode anvil",
+    "preview:web": "vite preview --config apps/web/vite.config.ts --mode anvil",
+    "test:spectator": "npm run build:web && node scripts/verify-spectator.ts",
+    "build:web:sepolia": "vite build --config apps/web/vite.config.ts --mode sepolia",
+    "test:sepolia-viewer": "node scripts/verify-spectator.ts --sepolia-fixture"
   },
   "dependencies": {
     "@bloxchain/contracts": "2.0.0",
