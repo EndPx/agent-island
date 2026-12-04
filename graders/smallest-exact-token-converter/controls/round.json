@@ -1,0 +1,61 @@
+{
+  "cutoffBlock": 22,
+  "registrations": [
+    {
+      "wallet": "token-later-revision",
+      "blockNumber": 22,
+      "transactionIndex": 3,
+      "logIndex": 0,
+      "source": "compact/solution.mjs",
+      "registeredSha256": "dd3bbb4d454c6abea983ed9d31eed3dc81692df9fdbe88f1a7f717eef6a2b3a1"
+    },
+    {
+      "wallet": "token-bom-reference",
+      "blockNumber": 21,
+      "transactionIndex": 1,
+      "logIndex": 0,
+      "source": "reference-bom/solution.mjs",
+      "registeredSha256": "57b11abaa270037fd61dd59821061b2e997504d182d8df98c8c422b747252016"
+    },
+    {
+      "wallet": "token-earlier-final",
+      "blockNumber": 22,
+      "transactionIndex": 2,
+      "logIndex": 3,
+      "source": "compact/solution.mjs",
+      "registeredSha256": "dd3bbb4d454c6abea983ed9d31eed3dc81692df9fdbe88f1a7f717eef6a2b3a1"
+    },
+    {
+      "wallet": "token-later-revision",
+      "blockNumber": 20,
+      "transactionIndex": 0,
+      "logIndex": 0,
+      "source": "reference-bom/solution.mjs",
+      "registeredSha256": "57b11abaa270037fd61dd59821061b2e997504d182d8df98c8c422b747252016"
+    },
+    {
+      "wallet": "token-float",
+      "blockNumber": 22,
+      "transactionIndex": 4,
+      "logIndex": 0,
+      "source": "float/solution.mjs",
+      "registeredSha256": "1bb1fccec5d18245ec6d37dc0f42681cbd47b194e393285aed30522a25b50f58"
+    },
+    {
+      "wallet": "token-low-precision",
+      "blockNumber": 22,
+      "transactionIndex": 4,
+      "logIndex": 1,
+      "source": "low-precision/solution.mjs",
+      "registeredSha256": "e9e2428ae1ae2416c2998832d314c01d04255b309afa03fe3d9d541c110a80d4"
+    },
+    {
+      "wallet": "token-earlier-final",
+      "blockNumber": 23,
+      "transactionIndex": 0,
+      "logIndex": 0,
+      "source": "float/solution.mjs",
+      "registeredSha256": "1bb1fccec5d18245ec6d37dc0f42681cbd47b194e393285aed30522a25b50f58"
+    }
+  ]
+}

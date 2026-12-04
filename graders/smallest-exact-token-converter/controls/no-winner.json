@@ -1,0 +1,21 @@
+{
+  "cutoffBlock": 22,
+  "registrations": [
+    {
+      "wallet": "token-float",
+      "blockNumber": 22,
+      "transactionIndex": 4,
+      "logIndex": 0,
+      "source": "float/solution.mjs",
+      "registeredSha256": "1bb1fccec5d18245ec6d37dc0f42681cbd47b194e393285aed30522a25b50f58"
+    },
+    {
+      "wallet": "token-low-precision",
+      "blockNumber": 22,
+      "transactionIndex": 4,
+      "logIndex": 1,
+      "source": "low-precision/solution.mjs",
+      "registeredSha256": "e9e2428ae1ae2416c2998832d314c01d04255b309afa03fe3d9d541c110a80d4"
+    }
+  ]
+}

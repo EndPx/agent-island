@@ -1,0 +1,51 @@
+{
+  "formatVersion": 1,
+  "round": "B",
+  "bounty": "smallest-exact-token-converter",
+  "interface": {
+    "file": "solution.mjs",
+    "export": "solve(input)",
+    "input": "{ amount: string, decimals: integer } (amount up to 512 characters, decimals 0–255)",
+    "output": "canonical uint256 decimal string | null"
+  },
+  "runtime": {
+    "version": "24.18.0",
+    "image": "docker.io/library/node@sha256:d45d78e7929b46875bbd4e29bea672d5bc48186c6c3588306521c815e78352d6",
+    "platform": "linux/amd64"
+  },
+  "limits": {
+    "sourceBytes": 65536,
+    "cpuMillisecondsPerCase": 1000,
+    "wallMillisecondsPerCase": 2000,
+    "memoryBytesPerCase": 268435456,
+    "stdoutBytesPerCase": 524288
+  },
+  "rules": {
+    "publicCount": 8,
+    "requireAllFinal": true,
+    "ranking": "registered-source-bytes-ascending",
+    "tieBreak": [
+      "blockNumber",
+      "transactionIndex",
+      "logIndex"
+    ]
+  },
+  "finalSuite": {
+    "count": 30,
+    "domain": "agent-island/g01/smallest-exact-token-converter/final-suite/v1",
+    "commitmentSha256": "cac958e5badc68e3d906f0ac494097575fabd5142c6aff0576749f01395f7a1d"
+  },
+  "files": {
+    "../../AGENT_ISLAND_LAUNCH_BOUNTIES.md": "bc4157888a753ba14a4d69de8b6693dcca81ece835e064a13994a19c4b5cbd5b",
+    "../shared/local-grader.mjs": "2ea96eae9a403fb88b05ca554532ea6a8e96a23ef9f02bafabc0c427c4dbc087",
+    "grader.mjs": "80c996638429f36b1d87abdf725b69db11352d4d10b934310417482a402885fe",
+    "public/cases.json": "1a26313a01a01663f30bb36bc48b45b721f61faca8ff69872238dc88a2af6e75",
+    "public/starter/solution.mjs": "911ea4a91cac2f083a680d19d59db586efc82c0fe451d5f84a721b0cc69f5d67",
+    "controls/compact/solution.mjs": "dd3bbb4d454c6abea983ed9d31eed3dc81692df9fdbe88f1a7f717eef6a2b3a1",
+    "controls/reference-bom/solution.mjs": "57b11abaa270037fd61dd59821061b2e997504d182d8df98c8c422b747252016",
+    "controls/float/solution.mjs": "1bb1fccec5d18245ec6d37dc0f42681cbd47b194e393285aed30522a25b50f58",
+    "controls/low-precision/solution.mjs": "e9e2428ae1ae2416c2998832d314c01d04255b309afa03fe3d9d541c110a80d4",
+    "controls/round.json": "b53436dafb56ab6a530e2f55c10a2cdc7e2692cde2e6e30fb629d8ab46f8142e",
+    "controls/no-winner.json": "ee909c96648e6f1813d1befef14867613cd18f81ade2d884e873ba5c9981575c"
+  }
+}

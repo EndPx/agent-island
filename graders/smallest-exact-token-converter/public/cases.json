@@ -1,0 +1,10 @@
+[
+  {"case":"B1","input":{"amount":"1.000001","decimals":6},"expected":"1000001"},
+  {"case":"B2","input":{"amount":"9007199254.740993","decimals":6},"expected":"9007199254740993"},
+  {"case":"B3","input":{"amount":"0.000000000000000001","decimals":18},"expected":"1"},
+  {"case":"B4","input":{"amount":"0","decimals":0},"expected":"0"},
+  {"case":"B5","input":{"amount":"1.0000000","decimals":6},"expected":null},
+  {"case":"B6","input":{"amount":"01","decimals":6},"expected":null},
+  {"case":"B7","input":{"amount":"1e3","decimals":6},"expected":null},
+  {"case":"B8","input":{"amount":"1","decimals":78},"expected":null}
+]
