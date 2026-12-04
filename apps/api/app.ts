@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { Buffer } from 'node:buffer';
-import { getAddress, type Address, type Hex } from 'viem';
+import { getAddress, parseAbiItem, parseEventLogs, type Address, type Hex } from 'viem';
 import { z } from 'zod';
 import { Graders, isLoopbackAnvil, packages, type PackageName } from '../../packages/grading.ts';
 import { approvalData, assertOperation, assertSeparation, governanceEvents, guardedAccountAbi, operation, requestOpening } from '../../packages/governance.ts';
@@ -108,14 +108,59 @@ export function buildApp(settings: AppSettings) {
     return db.prepare(`SELECT e.*,s.name,s.source AS identity_source FROM entry_revisions e LEFT JOIN ens_snapshots s ON s.identity_hash=e.identity_hash
       WHERE e.chain_id=? AND e.escrow=? ORDER BY e.block_number,e.tx_index,e.log_index`).all(chainId, escrow);
   });
-  app.get('/v1/bounties/:escrow/leaderboard', request => {
+  const prizePaid = parseAbiItem('event PrizePaid(address indexed winner,uint64 indexed revision,bytes32 sourceHash,bytes32 reportHash,uint256 amount)');
+
+  async function observePayout(row: Bounty, reportHash: Hex) {
+    const checkpoint = indexer.status();
+    if (!checkpoint || now() - Number(checkpoint.observed_at) > 90) return { pendingPayout: null, payoutObservation: 'unavailable' };
+    const after = BigInt(Number(checkpoint.block_number)) + 1n;
+    const head = await client.getBlockNumber({ cacheTime: 0 });
+    if (head < after) return { pendingPayout: null, payoutObservation: 'clear' };
+    if (head - after >= 100n) return { pendingPayout: null, payoutObservation: 'unavailable' };
+    const logs = await client.getLogs({ address: row.escrow, event: prizePaid, fromBlock: after, toBlock: head, strict: true });
+    for (const log of logs) {
+      const { winner, revision, sourceHash, reportHash: paidReport, amount } = log.args;
+      if (!same(paidReport, reportHash) || amount.toString() !== row.reward) continue;
+      const submitted = db.prepare('SELECT source_hash FROM entry_revisions WHERE chain_id=? AND escrow=? AND wallet=? AND revision=?')
+        .get(chainId, row.escrow, lower(winner), revision.toString());
+      if (submitted?.source_hash !== sourceHash) continue;
+      const receipt = await client.getTransactionReceipt({ hash: log.transactionHash });
+      const block = await client.getBlock({ blockNumber: log.blockNumber });
+      if (receipt.status !== 'success' || !same(receipt.blockHash, log.blockHash) || !same(block.hash, log.blockHash)) continue;
+      const transfers = parseEventLogs({ abi: tokenAbi, eventName: 'Transfer', logs: receipt.logs }) as unknown as {
+        address: Address; args: { from: Address; to: Address; value: bigint };
+      }[];
+      if (!transfers.some(transfer => same(transfer.address, token) && same(transfer.args.from, row.escrow) &&
+          same(transfer.args.to, winner) && transfer.args.value === amount)) continue;
+      return { payoutObservation: 'observed', pendingPayout: {
+        tx_hash: log.transactionHash, block_number: Number(log.blockNumber), block_hash: block.hash,
+        confirmations: Number(head - log.blockNumber + 1n), recipient: lower(winner),
+        amount: amount.toString(), revision: revision.toString(), source_hash: sourceHash, report_hash: paidReport,
+      } };
+    }
+    return { pendingPayout: null, payoutObservation: 'clear' };
+  }
+
+  app.get('/v1/bounties/:escrow/leaderboard', async request => {
     const row = bounty(scope.parse(request.params).escrow);
     const final = db.prepare('SELECT report_hash FROM settlements WHERE chain_id=? AND escrow=?').get(chainId, row.escrow);
     const result = final?.report_hash ?
       db.prepare('SELECT * FROM reports WHERE stale=0 AND chain_id=? AND escrow=? AND report_hash=?').get(chainId, row.escrow, final.report_hash) :
       db.prepare('SELECT * FROM reports WHERE stale=0 AND chain_id=? AND escrow=? ORDER BY created_at DESC LIMIT 1').get(chainId, row.escrow);
-    return { status: result ? 'report-available' : 'awaiting-report', report: result ? JSON.parse(String(result.published_json)) : null,
-      reportHash: result?.report_hash ?? null, settlement: phase(row).settlement };
+    const report = result ? JSON.parse(String(result.published_json)) : null;
+    const state = phase(row);
+    let observation: Awaited<ReturnType<typeof observePayout>> = { pendingPayout: null, payoutObservation: 'clear' };
+    if (!state.settlement && report?.status === 'winner' && typeof result?.report_hash === 'string' &&
+        chainId === 31337 && isLoopbackAnvil(client.transport.url)) {
+      observation = await observePayout(row, result.report_hash as Hex).catch(() => ({
+        pendingPayout: null, payoutObservation: 'unavailable',
+      }));
+    }
+    const current = phase(row);
+    return { status: result ? 'report-available' : 'awaiting-report', report,
+      reportHash: result?.report_hash ?? null, settlement: current.settlement,
+      settlementEvidence: current.settlementEvidence,
+      ...(current.settlement ? { pendingPayout: null, payoutObservation: 'clear' } : observation) };
   });
 
   app.post('/v1/sessions/guest', async (_request, reply) => reply.code(201).send(auth.guest()));

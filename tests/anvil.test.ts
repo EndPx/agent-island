@@ -253,6 +253,8 @@ test('official Bloxchain approval, authenticated uploads, isolated replays, and 
     assert.equal(result.reportHash, judged.verdict.reportHash);
     assert.deepEqual(result.report, JSON.parse(serialize(judged.summary)));
     assert.equal(result.settlement, null);
+    assert.equal(result.pendingPayout, null);
+    if (checkFailures) await spectator?.prize(escrow, 'Winner declared', '04-a-winner-declared.png');
     if (checkFailures) {
       const { stdout } = await promisify(execFile)(process.execPath, ['scripts/prepare-local-verdict.ts', escrow], {
         env: { ...process.env, DB_PATH: dbPath, BLOB_PATH: blobRoot, GRADER_ROOT: graderRoot,
@@ -272,12 +274,22 @@ test('official Bloxchain approval, authenticated uploads, isolated replays, and 
     assert.equal(payout.status, 'success');
     await indexer.sync();
     assert.equal((await http('GET', '/v1/bounties/' + escrow)).settlement, null, 'One confirmation is insufficient');
+    const pending = await http('GET', leaderboardUrl);
+    assert.equal(pending.settlement, null);
+    assert.equal(pending.pendingPayout.tx_hash, payout.transactionHash);
+    assert.equal(pending.pendingPayout.confirmations, 1);
+    assert.equal(pending.pendingPayout.report_hash, judged.verdict.reportHash);
+    if (checkFailures) await spectator?.prize(escrow, 'Payout pending', '05-a-payout-pending.png');
     await tester.mine({ blocks: 1 });
     await indexer.sync();
     const confirmed = await http('GET', '/v1/bounties/' + escrow);
     assert.equal(confirmed.settlementEvidence, 'confirmed');
     assert.equal(confirmed.settlement.recipient, lower(participant.address));
     assert.equal(confirmed.settlement.report_hash, judged.verdict.reportHash);
+    const settled = await http('GET', leaderboardUrl);
+    assert.equal(settled.pendingPayout, null);
+    assert.equal(settled.settlementEvidence, 'confirmed');
+    if (checkFailures) await spectator?.prize(escrow, 'Confirmed payout');
     return { tx: payout.transactionHash, block: payout.blockNumber, hash: judged.verdict.reportHash,
       winnerSource: judged.verdict.sourceHash, winnerRevision: judged.verdict.revision, report: judged.summary };
   };
@@ -286,6 +298,11 @@ test('official Bloxchain approval, authenticated uploads, isolated replays, and 
   assert.equal(balanceB, 500_000_000n);
   const bRevision = await register(b.escrow, tokenSource, '2');
   assert.ok(bRevision.blockNumber > payA.block);
+  if (spectator) {
+    await tester.mine({ blocks: 1 });
+    await indexer.sync();
+    await spectator.overlap(a.escrow, b.escrow);
+  }
   identities.set('participant.local.eth', owner.address);
   const preSettlementFork = await tester.snapshot();
   const payB = await reportAndPay(b.escrow, deadlines[1], tokenSource);
@@ -316,6 +333,7 @@ test('official Bloxchain approval, authenticated uploads, isolated replays, and 
   assert.equal(counts()?.messages, 2);
   assert.equal((await http('GET', '/v1/bounties/' + a.escrow)).settlement.tx_hash, payA.tx);
   const replayedB = await reportAndPay(b.escrow, deadlines[1], tokenSource);
+  await spectator?.results(b.escrow, replayedB.tx);
   assert.notEqual(replayedB.hash, payB.hash);
   assert.equal(counts()?.settlements, 2);
   await writeFile('.agent-island-data/governed-market-trace.json', serialize({

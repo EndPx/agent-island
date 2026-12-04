@@ -35,6 +35,26 @@ const entries = z.array(z.object({
   name: z.string().nullable(), identity_source: z.string().nullable(), tx_hash: hash,
 }));
 
+const rank = z.object({
+  wallet: address, position: z.object({ blockNumber: tick, transactionIndex: tick, logIndex: tick }),
+  sourceHash: hash, sourceBytes: tick, publicPassed: tick, finalPassed: tick,
+  rank: tick.optional(), reason: z.string().optional(),
+});
+
+const leaderboard = z.object({
+  status: z.enum(['report-available', 'awaiting-report']), reportHash: hash.nullable(),
+  report: z.object({ status: z.enum(['winner', 'no-eligible-winner']), leaderboard: z.array(rank), disqualified: z.array(rank) }).nullable(),
+  settlement: settlement.nullable(), settlementEvidence: z.enum(['confirmed', 'finalized']).nullable(),
+  pendingPayout: z.object({
+    tx_hash: hash, block_number: tick, block_hash: hash, confirmations: tick, recipient: address,
+    amount: atomic, revision: atomic, source_hash: hash, report_hash: hash,
+  }).nullable(),
+  payoutObservation: z.enum(['clear', 'observed', 'unavailable']),
+});
+
+export type Rank = z.infer<typeof rank>;
+export type Leaderboard = z.infer<typeof leaderboard>;
+
 export const profile = z.object({
   name: z.string(), source: z.string(), wallet: address, context: z.string().nullable(),
   capabilities: z.array(z.string()), observedBlock: tick,
@@ -46,7 +66,7 @@ export type RadioItem = z.infer<typeof feed>['items'][number];
 
 type Snapshot = {
   island: z.infer<typeof island>; feed: RadioItem[]; confirmations: number;
-  round: { bounty: Bounty; entries: Entry[] } | null;
+  round: { bounty: Bounty; entries: Entry[]; leaderboard: Leaderboard } | null;
 };
 
 export async function read<T>(path: string, shape: z.ZodType<T>, signal: AbortSignal): Promise<T> {
@@ -79,7 +99,8 @@ export function useSpectator(escrow: string | null) {
           escrow ? Promise.all([
             read('/v1/bounties/' + escrow, bounty, signal),
             read('/v1/bounties/' + escrow + '/entries', entries, signal),
-          ]).then(([detail, revisions]) => ({ bounty: detail, entries: revisions })) : Promise.resolve(null),
+            read('/v1/bounties/' + escrow + '/leaderboard', leaderboard, signal),
+          ]).then(([detail, revisions, results]) => ({ bounty: detail, entries: revisions, leaderboard: results })) : Promise.resolve(null),
         ]);
         if (market.cursor < after) { after = 0; radio = []; }
         let batch = await read('/v1/feed?after=' + after, feed, signal);

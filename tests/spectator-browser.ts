@@ -82,5 +82,66 @@ export async function openSpectator(app: FastifyInstance) {
       }
       await width(page);
     },
+    async prize(escrow: string, status: string, screenshot?: string) {
+      const pathname = '/bounties/' + escrow.toLowerCase();
+      if (new URL(page.url()).pathname !== pathname) await page.goto(url + pathname);
+      const desk = page.locator('#prize-desk');
+      await desk.getByText(status, { exact: true }).waitFor();
+      if (screenshot) await page.screenshot({ path: folder + '/' + screenshot, fullPage: true });
+    },
+    async overlap(a: string, b: string) {
+      await page.goto(url);
+      const csvCard = page.locator('.bounty-card').filter({ hasText: csv });
+      const tokenCard = page.locator('.bounty-card').filter({ hasText: token });
+      await csvCard.getByText('Paid', { exact: true }).waitFor();
+      await tokenCard.getByText('Open for submissions').waitFor();
+      await page.locator('#radio li').filter({ hasText: token }).getByText('Revision 2', { exact: true }).waitFor();
+      assert.equal(await csvCard.getByRole('link', { name: 'Visit ' + csv }).getAttribute('href'), '/bounties/' + a.toLowerCase());
+      await page.screenshot({ path: folder + '/06-a-paid-b-open.png', fullPage: true });
+      await tokenCard.getByRole('link', { name: 'Visit ' + token }).click();
+      assert.equal(new URL(page.url()).pathname, '/bounties/' + b.toLowerCase());
+      await page.getByText('Open for submissions').waitFor();
+      await page.locator('#revisions').getByText('r2', { exact: true }).waitFor();
+      await page.screenshot({ path: folder + '/07-b-revision-after-a.png', fullPage: true });
+    },
+    async results(b: string, expectedTx: string) {
+      const pathname = '/bounties/' + b.toLowerCase();
+      await page.goto(url + pathname);
+      const desk = page.locator('#prize-desk');
+      await desk.getByText('Confirmed payout', { exact: true }).waitFor();
+      await desk.getByText(expectedTx, { exact: true }).waitFor();
+      await desk.getByRole('link', { name: 'Winning revision 2' }).waitFor();
+      const rankings = page.locator('#leaderboard');
+      await rankings.getByText('Smallest fully correct registered source.', { exact: true }).waitFor();
+      await rankings.getByText('Missed at least one final case and was excluded from the size ranking.').waitFor();
+      const evidenceLink = await desk.getByRole('link', { name: 'Open receipt evidence' }).getAttribute('href');
+      assert.equal(evidenceLink, '/v1/bounties/' + b.toLowerCase() + '/leaderboard');
+      const evidence = await (await page.request.get(url + evidenceLink)).json();
+      assert.equal(evidence.settlement.tx_hash, expectedTx);
+      assert.equal(evidence.settlementEvidence, 'confirmed');
+      await page.screenshot({ path: folder + '/08-b-final-desktop.png', fullPage: true });
+
+      await phone.goto(url + pathname);
+      await phone.locator('#prize-desk').getByText('Confirmed payout', { exact: true }).waitFor();
+      await width(phone);
+      await phone.screenshot({ path: folder + '/09-b-final-mobile.png', fullPage: true });
+
+      const unavailable = '**/v1/config';
+      await page.route(unavailable, route => route.abort());
+      await page.getByText('Showing the last indexed view.', { exact: false }).waitFor();
+      await page.screenshot({ path: folder + '/10-api-stale-desktop.png', fullPage: true });
+      await page.unroute(unavailable);
+      await page.getByRole('button', { name: 'Reconnect' }).click();
+      await page.waitForFunction(() => document.querySelector('.network-connected'));
+      await page.reload();
+      await page.locator('#prize-desk').getByText(expectedTx, { exact: true }).waitFor();
+
+      const empty = await page.context().newPage();
+      await empty.route(unavailable, route => route.abort());
+      await empty.goto(url);
+      await empty.getByText('The local API is unavailable.', { exact: true }).waitFor();
+      assert.equal(await empty.locator('.bounty-card').count(), 0);
+      await empty.close();
+    },
   };
 }

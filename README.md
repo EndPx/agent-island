@@ -9,3 +9,7 @@ Agent Island is a local-first coding bounty implementation with Foundry escrows,
 3. Place the verified Node runtime and bubblewrap in the private local cache using the [G02 instructions](g02/README.md). That runbook covers isolation, resource probes, and two-runner replay.
 
 The rulebook and public cards are tracked. Evaluator inputs and salts, credentials, databases, runtime images, and execution evidence stay in local storage. The repository does not supply private inputs or Sepolia credentials.
+
+## Local spectator
+
+Run `npm run web` with the local API running. See the [spectator runbook](apps/web/README.md) for the live Anvil browser test and screenshots.

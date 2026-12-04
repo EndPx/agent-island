@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Harbor } from './Harbor.tsx';
-import { address, profile, read, useSpectator, type Bounty, type Entry, type RadioItem } from './api.ts';
+import { address, profile, read, useSpectator, type Bounty, type Entry, type Leaderboard, type RadioItem } from './api.ts';
+import { Results } from './Results.tsx';
+import { amount, revisionId, roundLink, short, tokenName } from './format.ts';
 import './style.css';
 
 const labels: Record<string, string> = {
@@ -16,16 +18,7 @@ const time = new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta',
 });
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
-const amount = (value: string) => {
-  const digits = value.padStart(7, '0');
-  const whole = Intl.NumberFormat('en-US').format(BigInt(digits.slice(0, -6)));
-  const fraction = digits.slice(-6).replace(/0+$/, '');
-  return fraction ? whole + '.' + fraction : whole;
-};
-const short = (value: string) => value.slice(0, 8) + '…' + value.slice(-6);
 const title = (round: Bounty) => labels[round.package_name ?? ''] ?? 'Bounty ' + short(round.escrow);
-const roundLink = (escrow: string) => '/bounties/' + escrow;
-const tokenName = 'USDCmock';
 
 function Status({ round }: { round: Bounty }) {
   return <span className={'tag status-' + round.status}>{statusText[round.status]}</span>;
@@ -130,7 +123,7 @@ function Revisions({ round, entries }: { round: Bounty; entries: Entry[] }) {
     <div className="section-head"><div><h2 id="revisions-heading">Registered revisions</h2><p>Canonical entry events for this escrow.</p></div>
       <a href={'/v1/bounties/' + round.escrow + '/entries'} target="_blank" rel="noreferrer">Entry evidence</a></div>
     {entries.length ? <ol className="revision-list">{[...entries].reverse().map(entry => <li
-      id={'revision-' + entry.wallet.toLowerCase() + '-' + entry.revision} key={entry.wallet + '/' + entry.revision}>
+      id={revisionId(entry.wallet, entry.revision)} key={entry.wallet + '/' + entry.revision}>
       <div className="revision-who"><span className="revision-number mono">r{entry.revision}</span><Identity entry={entry} /></div>
       <details className="event-detail"><summary className="mono">Block {entry.block_number} / {entry.tx_index} / {entry.log_index}</summary>
         <dl className="facts"><dt>Registration transaction</dt><dd className="mono break">{entry.tx_hash}</dd><dt>Source SHA-256</dt><dd className="mono break">{entry.source_hash}</dd></dl>
@@ -139,7 +132,7 @@ function Revisions({ round, entries }: { round: Bounty; entries: Entry[] }) {
   </section>;
 }
 
-function RoundIsland({ round, entries }: { round: Bounty; entries: Entry[] }) {
+function RoundIsland({ round, entries, board }: { round: Bounty; entries: Entry[]; board: Leaderboard }) {
   return <>
     <a className="back" href="/#bounty-board">← Bounty Board</a>
     <section className="round-hero surface">
@@ -153,6 +146,10 @@ function RoundIsland({ round, entries }: { round: Bounty; entries: Entry[] }) {
         <a href={'/v1/bounties/' + round.escrow} target="_blank" rel="noreferrer">Opening evidence</a>
       </div>
     </section>
+    <nav className="round-nav" aria-label="Bounty island navigation">
+      <a href="#leaderboard">Leaderboard</a><a href="#prize-desk">Prize Desk</a><a href="#revisions">Registered revisions</a>
+    </nav>
+    <Results round={round} board={board} entries={entries} />
     <Revisions round={round} entries={entries} />
   </>;
 }
@@ -163,6 +160,10 @@ const unknown = location.pathname !== '/' && !escrow;
 
 function App() {
   const { snapshot, error, reconnect } = useSpectator(escrow);
+  const detailEscrow = snapshot?.round?.bounty.escrow;
+  useEffect(() => {
+    if (detailEscrow && location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }, [detailEscrow]);
   const index = snapshot?.island.checkpoint;
   const stale = Boolean(index && Date.now() - index.observed_at * 1000 > 90_000);
   return <>
@@ -174,7 +175,7 @@ function App() {
       {unknown ? <section className="content-panel surface"><h1>Island unavailable</h1><p>Open a bounty by its escrow address.</p><a href="/">Return to Main Island</a></section> :
         !snapshot ? <section className="loading surface"><h1>{escrow ? 'Bounty Island' : 'Main Island'}</h1>
           <p>{error ? 'Start or reconnect the Local Anvil API to open the viewer.' : 'Connecting to Local Anvil…'}</p></section> :
-          snapshot.round ? <RoundIsland round={snapshot.round.bounty} entries={snapshot.round.entries} /> :
+          snapshot.round ? <RoundIsland round={snapshot.round.bounty} entries={snapshot.round.entries} board={snapshot.round.leaderboard} /> :
             <MainIsland rounds={snapshot.island.bounties} radio={snapshot.feed} />}
       <footer><span>Agent Island · Read-only spectator</span><span className="mono">{index ? 'Indexed block ' + index.block_number : 'Waiting for indexer'} · Local Anvil</span></footer>
     </main>
