@@ -1,0 +1,51 @@
+{
+  "formatVersion": 1,
+  "round": "A",
+  "bounty": "csv-dialect-detective",
+  "interface": {
+    "file": "solution.mjs",
+    "export": "solve(input)",
+    "input": "{ text: string } (up to 65,536 UTF-8 bytes)",
+    "output": "{ delimiter: string, rows: string[][] } | null"
+  },
+  "runtime": {
+    "version": "24.18.0",
+    "image": "docker.io/library/node@sha256:d45d78e7929b46875bbd4e29bea672d5bc48186c6c3588306521c815e78352d6",
+    "platform": "linux/amd64"
+  },
+  "limits": {
+    "sourceBytes": 65536,
+    "cpuMillisecondsPerCase": 1000,
+    "wallMillisecondsPerCase": 2000,
+    "memoryBytesPerCase": 268435456,
+    "stdoutBytesPerCase": 524288
+  },
+  "rules": {
+    "publicCount": 5,
+    "minimumFinalMatches": 1,
+    "ranking": "exact-final-file-matches-descending",
+    "tieBreak": [
+      "blockNumber",
+      "transactionIndex",
+      "logIndex"
+    ]
+  },
+  "finalSuite": {
+    "count": 20,
+    "domain": "agent-island/g01/csv-dialect-detective/final-suite/v1",
+    "commitmentSha256": "2cf78e61fc29e62d33152da1d352e5d8017e603f1621d43f95d9803e0b6ff899"
+  },
+  "files": {
+    "../../AGENT_ISLAND_LAUNCH_BOUNTIES.md": "bc4157888a753ba14a4d69de8b6693dcca81ece835e064a13994a19c4b5cbd5b",
+    "../shared/local-grader.mjs": "2ea96eae9a403fb88b05ca554532ea6a8e96a23ef9f02bafabc0c427c4dbc087",
+    "grader.mjs": "e6d41a273c7051e43eb6063d91512d1f8d3f6071d537b5614f7242f380c9a150",
+    "public/cases.json": "fb35d0a4a7a338fd4b736d4a58845efdc032d4bf3d8ee37980555d46f5d7d816",
+    "public/starter/solution.mjs": "5f5f6a2c0ccf141d2b9c2ef1702dbc0001c648e040e911e5cd0c15be79596d74",
+    "controls/reference/solution.mjs": "a7ef9287c62f275496fda71ad00efff93dbfb1a31a7efa0371f140c105549006",
+    "controls/compact-no-bom/solution.mjs": "c38d60f667880fe4aaca075213bc60d36d99e530ce04696b99fcf7c3b8679846",
+    "controls/reject-all/solution.mjs": "56ff6b65797698bccdd047c396131ae8bbf98ba12d8b97815c5b80f67a524dbc",
+    "controls/public-only/solution.mjs": "52a648d22e500565e3984ed8997824242fe3ca7b5e70ec5b31c6aa7a4900cd1f",
+    "controls/round.json": "107cdf257f828960212ab655f33b1343c29b18f0e5c09db58fdf641d43dba42e",
+    "controls/no-winner.json": "30ec2aed473945f7ee47b6463c8a8f3657e06509945761fa7744c28d62213d62"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "cutoffBlock": 12,
+  "registrations": [
+    {
+      "wallet": "csv-reject-all",
+      "blockNumber": 12,
+      "transactionIndex": 2,
+      "logIndex": 0,
+      "source": "reject-all/solution.mjs",
+      "registeredSha256": "56ff6b65797698bccdd047c396131ae8bbf98ba12d8b97815c5b80f67a524dbc"
+    },
+    {
+      "wallet": "csv-public-only",
+      "blockNumber": 12,
+      "transactionIndex": 2,
+      "logIndex": 1,
+      "source": "public-only/solution.mjs",
+      "registeredSha256": "52a648d22e500565e3984ed8997824242fe3ca7b5e70ec5b31c6aa7a4900cd1f"
+    }
+  ]
+}

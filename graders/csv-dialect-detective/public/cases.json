@@ -1,0 +1,7 @@
+[
+  {"case":"A1","input":{"text":"city,item\n\"Jakarta, Indonesia\",coffee"},"expected":{"delimiter":",","rows":[["city","item"],["Jakarta, Indonesia","coffee"]]}},
+  {"case":"A2","input":{"text":"sku;note\r\n0012;\"say \"\"hi\"\"\"\r\n"},"expected":{"delimiter":";","rows":[["sku","note"],["0012","say \"hi\""]]}},
+  {"case":"A3","input":{"text":"id\tnote\n7\t\"line one\nline two\"\n8\t"},"expected":{"delimiter":"\t","rows":[["id","note"],["7","line one\nline two"],["8",""]]}},
+  {"case":"A4","input":{"text":"a,b;c\n1,2;3"},"expected":null},
+  {"case":"A5","input":{"text":"id,note\n1,\"unfinished"},"expected":null}
+]
