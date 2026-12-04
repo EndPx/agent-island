@@ -5,3 +5,18 @@
 /prebuild/
 /AGENT_HANDOFF.md
 /PIXEL_BOUNTY_ISLAND_*.md
+
+# Local dependency, build, deployment, and execution files.
+/node_modules/
+/out/
+/cache/
+/broadcast/
+/.agent-island-data/
+/.local/
+.env
+.env.*
+/deployment/config.local.sh
+/deployment/api.env.local
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

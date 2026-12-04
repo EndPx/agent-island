@@ -2,3 +2,5 @@
 /AGENT_ISLAND_LAUNCH_BOUNTIES.md -text
 /graders/** -text
 /graders/smallest-exact-token-converter/controls/reference-bom/solution.mjs whitespace=cr-at-eol
+
+*.sh text eol=lf
