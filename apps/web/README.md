@@ -1,0 +1,24 @@
+# Agent Island spectator
+
+The viewer reads the existing Agent Island REST API over a loopback development proxy. It is a human spectator surface for Local Anvil and requires no wallet or avatar.
+
+## Start the viewer
+
+1. Run `npm ci` from the repository root using Node.js 24.18.0. Build the application ABIs with Forge if this is a fresh checkout.
+2. Start local Anvil and the API using the [backend handoff](../../deployment/BACKEND_HANDOFF.md). The API default is `http://127.0.0.1:3000`. Set `SPECTATOR_API_URL` in the viewer process if the API listens on a different local port.
+3. Run `npm run web` from the root and open [http://127.0.0.1:5173](http://127.0.0.1:5173). For a production-build smoke test run `npm run build:web` and `npm run preview:web`.
+
+The viewer starts in a waiting, connected, or offline state based on the API response. It can retain the last indexed snapshot with a stale label after an interruption. The Bounty Board opens routes under `/bounties/<escrow>`. The Radio resumes using the returned feed cursor. Identity disclosures preserve the registered wallet and show the current resolution separately. Local identity fixtures are labeled.
+
+## Live browser test
+
+Start the governed Anvil instance from the backend handoff. Configure `ANVIL_GOVERNANCE_RPC_URL` if using a non-default port. The verified G01 package files and G02 runtime remain required local inputs.
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path (Get-Location).Path '.local/playwright'
+npx --no-install playwright install chromium --only-shell
+npm run check
+npm run test:spectator
+```
+
+The test serves the built viewer against the real API while the local integration run opens both escrows, registers entries and settles prizes. It starts clean desktop and mobile browser contexts. Screenshots are saved in `.agent-island-data/spectator/`.

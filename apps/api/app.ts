@@ -22,7 +22,7 @@ const opId = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
 
 type Draft = { draft_id: Hex; identity_hash: Hex; package_name: PackageName; package_digest: Hex; public_digest: Hex;
   rules_hash: Hex; config_json: string; calldata: Hex; config_digest: Hex };
-type Bounty = { escrow: Address; draft_id: Hex; submit_until: string; finalize_until: string; reward: string; opening_block: number };
+type Bounty = { escrow: Address; draft_id: Hex; package_name: PackageName | null; submit_until: string; finalize_until: string; reward: string; opening_block: number };
 type Attestation = { wallet: Address; identityHash: Hex; sourceHash: Hex; revision: bigint; deadline: bigint };
 
 export type AppSettings = {
@@ -47,8 +47,10 @@ export function buildApp(settings: AppSettings) {
     return saved;
   }
 
+  const publicBounties = `SELECT b.*,d.package_name FROM bounties b
+    LEFT JOIN drafts d ON d.chain_id=b.chain_id AND d.draft_id=b.draft_id`;
   function bounty(escrow: Address) {
-    const saved = db.prepare('SELECT * FROM bounties WHERE chain_id=? AND escrow=?').get(chainId, lower(escrow)) as Bounty | undefined;
+    const saved = db.prepare(publicBounties + ' WHERE b.chain_id=? AND b.escrow=?').get(chainId, lower(escrow)) as Bounty | undefined;
     if (!saved) throw new RequestFault(404, 'bounty-not-found');
     return saved;
   }
@@ -90,7 +92,7 @@ export function buildApp(settings: AppSettings) {
     indexer: indexer.status() ?? null,
   }));
   app.get('/v1/island', () => ({
-    bounties: (db.prepare('SELECT * FROM bounties WHERE chain_id=? ORDER BY opening_block,escrow').all(chainId) as Bounty[]).map(phase),
+    bounties: (db.prepare(publicBounties + ' WHERE b.chain_id=? ORDER BY b.opening_block,b.escrow').all(chainId) as Bounty[]).map(phase),
     cursor: Number(db.prepare('SELECT max(seq) n FROM feed_items WHERE chain_id=?').get(chainId)?.n ?? 0),
     checkpoint: indexer.status() ?? null,
   }));
@@ -103,7 +105,7 @@ export function buildApp(settings: AppSettings) {
   app.get('/v1/bounties/:escrow', request => phase(bounty(scope.parse(request.params).escrow)));
   app.get('/v1/bounties/:escrow/entries', request => {
     const { escrow } = bounty(scope.parse(request.params).escrow);
-    return db.prepare(`SELECT e.*,s.name FROM entry_revisions e LEFT JOIN ens_snapshots s ON s.identity_hash=e.identity_hash
+    return db.prepare(`SELECT e.*,s.name,s.source AS identity_source FROM entry_revisions e LEFT JOIN ens_snapshots s ON s.identity_hash=e.identity_hash
       WHERE e.chain_id=? AND e.escrow=? ORDER BY e.block_number,e.tx_index,e.log_index`).all(chainId, escrow);
   });
   app.get('/v1/bounties/:escrow/leaderboard', request => {

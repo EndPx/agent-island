@@ -47,7 +47,12 @@ test('official Bloxchain approval, authenticated uploads, isolated replays, and 
         endpoints: { web: 'https://example.test' } } : null;
     } },
   });
-  t.after(async () => { await app.close(); db.close(); });
+  const spectator = process.env.SPECTATOR_BROWSER === '1' ?
+    await (await import('./spectator-browser.ts')).openSpectator(app) : null;
+  t.after(async () => {
+    try { await spectator?.close(); }
+    finally { await app.close(); db.close(); }
+  });
   assert.equal(db.prepare('PRAGMA journal_mode').get()?.journal_mode, 'wal');
 
   const headers = (bearer?: string) => bearer ? { authorization: 'Bearer ' + bearer } : {};
@@ -197,6 +202,12 @@ test('official Bloxchain approval, authenticated uploads, isolated replays, and 
   await register(a.escrow, await control(csv, 'compact-no-bom'), '1', challenger, alternate.token);
   await register(b.escrow, await control(tokenRound, 'reference-bom'), '1');
   await register(b.escrow, bIncorrect, '1', challenger, alternate.token);
+
+  if (spectator) {
+    await tester.mine({ blocks: 1 });
+    await indexer.sync();
+    await spectator.navigation(a.escrow);
+  }
 
   const reportAndPay = async (escrow: Address, at: number, source: Buffer, checkFailures = false) => {
     const isCsv = lower(escrow) === lower(a.escrow);

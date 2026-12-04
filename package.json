@@ -9,18 +9,28 @@
     "check": "tsc --noEmit",
     "dev": "node apps/api/main.ts",
     "test:anvil": "node tests/contract-trace.ts && node --test tests/anvil.test.ts tests/fixture-projection.test.ts",
-    "test:ens-fork": "node --test tests/ens-fork.test.ts"
+    "test:ens-fork": "node --test tests/ens-fork.test.ts",
+    "web": "vite --config apps/web/vite.config.ts",
+    "build:web": "vite build --config apps/web/vite.config.ts",
+    "preview:web": "vite preview --config apps/web/vite.config.ts",
+    "test:spectator": "npm run build:web && node scripts/verify-spectator.ts"
   },
   "dependencies": {
     "@bloxchain/contracts": "2.0.0",
     "@bloxchain/sdk": "2.0.2",
     "@openzeppelin/contracts": "5.6.1",
     "fastify": "5.12.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "viem": "2.58.10",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
-    "typescript": "5.9.3"
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "playwright": "1.65.2",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
   }
 }
