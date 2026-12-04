@@ -1,0 +1,70 @@
+# Agent Island backend handoff
+
+Status verified from the Agentic Market root on 5 December 2026. Application contracts and the governed REST flow have local Anvil evidence. ENSv2 registration and scoped resolver delegation have Sepolia fork evidence. Contract deployment, sponsor operations, ENS registration and DNS on public networks are owner-run.
+
+## Reproduce the evidence
+
+Run `npm ci` with Node.js 24.18.0. Native Windows can run Node. Use the `Ubuntu` WSL distro with Foundry 1.8.3 for Forge, Anvil and Cast. The Ubuntu 24.04 distro returned filesystem I/O errors during verification.
+
+```bash
+cd '/mnt/d/Belajar/Hackacton/Hackacton yang masih jalan/Agentic Market'
+export PATH="$HOME/.foundry/bin:$PATH"
+forge --version
+forge build
+forge test -vv
+```
+
+Start the following in separate WSL terminals. The third Anvil process uses a public Sepolia RPC only for fork reads. All transactions in the test target the corresponding loopback Anvil command.
+
+```bash
+anvil --host 127.0.0.1 --port 18545 --chain-id 31337 --hardfork cancun --gas-limit 150000000
+anvil --host 127.0.0.1 --port 18546 --chain-id 31337 --hardfork osaka --gas-limit 150000000
+anvil --host 127.0.0.1 --port 18547 --chain-id 11155111 --fork-url https://ethereum-sepolia-rpc.publicnode.com --fork-block-number 12268792
+```
+
+Run from the Agentic Market project root in PowerShell. `GRADER_ROOT` is the separate local directory containing the accepted G01 packages and the rulebook. Its evaluator files are used by trusted local tests only.
+
+```powershell
+$env:GRADER_ROOT = 'D:\Belajar\Hackacton\Hackacton yang masih jalan\Agentic Market\.local'
+npm run check
+npm run test:anvil
+npm run test:ens-fork
+```
+
+Evidence files are available under `.agent-island-data/`: `anvil-trace.json` contains the application transaction and refund proof, `governed-market-trace.json` contains the official Bloxchain local transaction chain and reorg proof, and `ens-fork-trace.json` contains the fork-only registration, delegation, write, denial and observed record. Private G01 suite inputs, salts, and full grading results are excluded from API responses. The trace reports hashes, control summaries and public transaction details.
+
+## Code and data
+
+- `contracts/`, `foundry.toml` and `out/` hold the Foundry sources, scripts, tests, compiler settings and generated ABI/bytecode.
+- `apps/api/migrations/001_competition.sql` establishes the SQLite WAL schema for sessions and ENS snapshots, drafts and review attempts, bounties, artifact grants, revisions, reports, settlements, chain events, checkpoints, messages and the feed. Artifact bytes live in a SHA-256-addressed filesystem outside the web root.
+- `apps/api/indexer.ts` projects canonical events and receipts after two confirmations, checks authorized inner execution and token transfers, and rolls back orphaned projections. Only the escrow event, matching transfer and terminal state can create a settled payout/refund row. Finalized is separate from confirmed and is reserved for the Sepolia finalized head.
+- `packages/grading.ts` verifies locked files and runs the accepted G01 controls. `apps/api/results.ts` replays trusted registered controls at the canonical cutoff, preserves report hashes across repeated runs, and prepares EIP-712 verdict data. The signer runs outside the contestant-code subprocess. [G02 isolation and both package replays](../g02/README.md) passed locally. Arbitrary submissions and Sepolia authorization stay disabled while the backend integration is pending.
+- `packages/governance.ts`, `packages/policy.ts`, and `scripts/prepare-governance.ts` read the official account ABI, construct the exact actions, check effective permission on the execution and handler selectors, and prepare unsigned owner transactions. The automated reviewer relies on the externally controlled reviewer wallet for approval. Bloxchain independently enforces on-chain role permissions.
+- `packages/identity.ts` normalizes names, resolves Ethereum and agent records through the configured ENSv2 Universal Resolver, identifies missing context, and provides dedicated-resolver calldata for a single text key. A resolver key grant applies wherever that resolver serves the key. Attach the proxy exclusively to the intended owned subname before granting it.
+
+## REST surface
+
+| Purpose | Endpoints |
+| --- | --- |
+| Discovery and public evidence | `GET /v1/config`, `/v1/island`, `/v1/feed?after=`, `/v1/bounties/:escrow`, `/v1/bounties/:escrow/entries`, `/v1/bounties/:escrow/leaderboard` |
+| Names and SIWE | `GET /v1/agents/:name`, `POST /v1/sessions/guest`, `/v1/auth/challenge`, `/v1/auth/verify` |
+| Packages and preview | `GET /v1/packages/:name`, `/v1/packages/:name/starter`, `POST /v1/packages/:name/preview` (positive or negative control) |
+| Review and governance | `POST /v1/drafts`, `GET /v1/drafts/:id`, `POST /v1/drafts/:id/preflight`, `GET /v1/drafts/:id/governance/request`, `POST /v1/drafts/:id/governance/operations`, `/v1/drafts/:id/governance/review` |
+| Trusted local entries | `POST /v1/bounties/:escrow/artifacts`, `/v1/bounties/:escrow/entry-permit`, `GET /v1/bounties/:escrow/artifacts/:hash` (scoped grant) |
+| Public observer and agent messages | `GET /SKILL.md`, `POST /v1/messages`, `GET /v1/bounties/:escrow/messages?after=` |
+
+## Owner deployment and public service
+
+Follow `SEPOLIA_HANDOFF.md` before any public transaction. Use `api.env.example` as the template after returning public addresses and receipts. Set `START_BLOCK` to the app factory deployment block. The startup path verifies chain ID, runtime bytecode excluding declared immutable slots, immutable treasury/token addresses, token decimals, and official BasicFactory lineage on Sepolia before indexing. Run `node --env-file=deployment/api.env.local apps/api/main.ts`. The process listens on loopback.
+
+Choose the external hostname and set `API_ORIGIN` to its exact HTTPS origin for SIWE. Have the owner configure DNS and the TLS reverse proxy to `127.0.0.1:3000`. Keep the private Node port, SQLite database, blob directory and evaluator root off the public filesystem. Verify `GET /SKILL.md`, `GET /v1/config`, cursor polling, and a full SIWE signature through the public HTTPS origin. Collect public receipts for official rejected and authorized transactions, opening transfers, payouts, and the timeout refund before claiming Sepolia acceptance.
+
+### Public ENS proof still needed
+
+Register and resolve the owner's actual names. On a fresh dedicated resolver attached only to the intended owned subname, the resolver owner grants `grantSetterRoles` for `agent-context` only. Check that the agent has no root address or text grant and cannot repoint the subname's resolver. Sign the capability update with the agent wallet, re-read `GET /v1/agents/:name`, and retain the protected address-write rejection. The fork test pins the ENS deployment and uses actual registry and resolver transactions on the fork. Its synthetic funded wallets and subnames do not provide public evidence.
+
+### Local result signer
+
+After indexing through the stable cutoff, run `node scripts/prepare-local-verdict.ts "$ESCROW"` with the market SQLite path in `DB_PATH`, the locked grader directory in `GRADER_ROOT`, and the corresponding loopback endpoint in `ANVIL_RPC_URL`. The command publishes a safe local summary and emits evaluator EIP-712 signing data. Sign it in the evaluator wallet outside the grader process. Re-run the command with the escrow and the signature to get the finalize calldata. The command does not broadcast and refuses Sepolia. The Anvil integration test exercises the same grading and verdict logic. A no-winner report has no finalize calldata.
+
+For interactive local uploads, start the API with a disposable `LOCAL_ATTESTOR_KEY` in the local process environment, a matching round attestor, and a loopback Anvil URL. The app accepts only the pinned control source bytes in this mode. The fixture integration suite injects a local identity provider. An interactive session can point the normal ENS provider at the Sepolia fork and use a locally controlled name and wallet.

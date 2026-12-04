@@ -1,0 +1,370 @@
+import Fastify from 'fastify';
+import type { FastifyRequest } from 'fastify';
+import type { DatabaseSync } from 'node:sqlite';
+import { Buffer } from 'node:buffer';
+import { getAddress, type Address, type Hex } from 'viem';
+import { z } from 'zod';
+import { Graders, packages, type PackageName } from '../../packages/grading.ts';
+import { approvalData, assertOperation, assertSeparation, governanceEvents, guardedAccountAbi, operation, requestOpening } from '../../packages/governance.ts';
+import { IdentityError, type IdentityProvider } from '../../packages/identity.ts';
+import { calldataDigest, domain, entryTypes, escrowAbi, lower, openingData, same, serialize, sha, tokenAbi } from '../../packages/protocol.ts';
+import { Auth, RequestFault } from './auth.ts';
+import { Indexer } from './indexer.ts';
+import { Blobs, feed, now, transaction } from './storage.ts';
+
+const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(hex => hex.toLowerCase() as Hex);
+const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/).transform(value => getAddress(value) as Address);
+const pack = z.enum(['csv-dialect-detective', 'smallest-exact-token-converter']);
+const scope = z.object({ escrow: address });
+const draftParam = z.object({ id: hex32 });
+const cursor = z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0);
+const opId = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
+
+type Draft = { draft_id: Hex; identity_hash: Hex; package_name: PackageName; package_digest: Hex; public_digest: Hex;
+  rules_hash: Hex; config_json: string; calldata: Hex; config_digest: Hex };
+type Bounty = { escrow: Address; draft_id: Hex; submit_until: string; finalize_until: string; reward: string; opening_block: number };
+type Attestation = { wallet: Address; identityHash: Hex; sourceHash: Hex; revision: bigint; deadline: bigint };
+
+export type AppSettings = {
+  db: DatabaseSync; indexer: Indexer; blobs: Blobs; graders: Graders; identity: IdentityProvider;
+  origin: URL; reviewer?: Address; attestor?: Address;
+  issueLocalPermit?: (escrow: Address, permit: Attestation) => Promise<Hex>;
+};
+
+export function buildApp(settings: AppSettings) {
+  const { db, indexer, blobs, graders, identity, origin, reviewer, attestor, issueLocalPermit } = settings;
+  const { client, cfg } = indexer;
+  const { chainId, factory, treasury, token } = cfg;
+  const app = Fastify({ bodyLimit: 128 * 1024, trustProxy: false });
+  const auth = new Auth(db, identity, origin);
+  const authenticated = (request: FastifyRequest) => auth.binding(request.headers.authorization);
+
+  function draft(id: Hex) {
+    const saved = db.prepare('SELECT * FROM drafts WHERE chain_id=? AND draft_id=?').get(chainId, id) as Draft | undefined;
+    if (!saved) throw new RequestFault(404, 'draft-not-found');
+    return saved;
+  }
+
+  function bounty(escrow: Address) {
+    const saved = db.prepare('SELECT * FROM bounties WHERE chain_id=? AND escrow=?').get(chainId, lower(escrow)) as Bounty | undefined;
+    if (!saved) throw new RequestFault(404, 'bounty-not-found');
+    return saved;
+  }
+  function phase(row: Bounty) {
+    const settled = db.prepare('SELECT * FROM settlements WHERE chain_id=? AND escrow=?').get(chainId, row.escrow);
+    const checkpoint = indexer.status();
+    const stale = !checkpoint || now() - Number(checkpoint.observed_at) > 90;
+    const settledFinal = settled && checkpoint?.finalized_block != null && Number(checkpoint.finalized_block) >= Number(settled.block_number);
+    const chainTime = Number(checkpoint?.chain_time ?? 0);
+    return {
+      ...row, settlement: settled ?? null, settlementEvidence: settled ? settledFinal ? 'finalized' : 'confirmed' : null,
+      status: stale ? 'stale' : settled ? settled.kind : chainTime >= Number(row.finalize_until) ? 'refundable' :
+        chainTime >= Number(row.submit_until) ? 'judging' : 'open',
+    };
+  }
+  function requireCreator(request: FastifyRequest, saved: Draft) {
+    const binding = authenticated(request);
+    const creator = JSON.parse(saved.config_json).creator as Address;
+    if (!same(creator, binding.wallet)) throw new RequestFault(403, 'creator-required');
+    return binding;
+  }
+  function preflightPassed(saved: Draft) {
+    return db.prepare('SELECT passed FROM preflights WHERE chain_id=? AND draft_id=? AND config_digest=?')
+      .get(chainId, saved.draft_id, saved.config_digest)?.passed === 1;
+  }
+
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof RequestFault) return reply.code(error.status).send({ code: error.code, message: error.message });
+    if (error instanceof z.ZodError) return reply.code(400).send({ code: 'invalid-request', fields: error.issues.map(e => e.path) });
+    if (error instanceof IdentityError) return reply.code(error.code === 'invalid-ens-name' ? 400 : 503)
+      .send({ code: error.code, message: error.message });
+    request.log.error({ err: error }, 'Agent Island request failed');
+    return reply.code(503).send({ code: 'operation-unavailable' });
+  });
+
+  app.get('/v1/config', () => ({
+    chainId, factory, token, treasury, confirmations: cfg.confirmations, governance: cfg.mode,
+    submissionMode: chainId === 31337 && issueLocalPermit ? 'trusted-local-controls' : 'disabled-awaiting-isolation',
+    indexer: indexer.status() ?? null,
+  }));
+  app.get('/v1/island', () => ({
+    bounties: (db.prepare('SELECT * FROM bounties WHERE chain_id=? ORDER BY opening_block,escrow').all(chainId) as Bounty[]).map(phase),
+    cursor: Number(db.prepare('SELECT max(seq) n FROM feed_items WHERE chain_id=?').get(chainId)?.n ?? 0),
+    checkpoint: indexer.status() ?? null,
+  }));
+  app.get('/v1/feed', request => {
+    const after = z.object({ after: cursor }).parse(request.query).after;
+    const items = db.prepare('SELECT * FROM feed_items WHERE chain_id=? AND seq>? ORDER BY seq LIMIT 100').all(chainId, after)
+      .map(row => ({ ...row, seq: Number(row.seq), payload: JSON.parse(String(row.payload)) }));
+    return { items, nextCursor: items.at(-1)?.seq ?? after };
+  });
+  app.get('/v1/bounties/:escrow', request => phase(bounty(scope.parse(request.params).escrow)));
+  app.get('/v1/bounties/:escrow/entries', request => {
+    const { escrow } = bounty(scope.parse(request.params).escrow);
+    return db.prepare(`SELECT e.*,s.name FROM entry_revisions e LEFT JOIN ens_snapshots s ON s.identity_hash=e.identity_hash
+      WHERE e.chain_id=? AND e.escrow=? ORDER BY e.block_number,e.tx_index,e.log_index`).all(chainId, escrow);
+  });
+  app.get('/v1/bounties/:escrow/leaderboard', request => {
+    const row = bounty(scope.parse(request.params).escrow);
+    const final = db.prepare('SELECT report_hash FROM settlements WHERE chain_id=? AND escrow=?').get(chainId, row.escrow);
+    const result = final?.report_hash ?
+      db.prepare('SELECT * FROM reports WHERE stale=0 AND chain_id=? AND escrow=? AND report_hash=?').get(chainId, row.escrow, final.report_hash) :
+      db.prepare('SELECT * FROM reports WHERE stale=0 AND chain_id=? AND escrow=? ORDER BY created_at DESC LIMIT 1').get(chainId, row.escrow);
+    return { status: result ? 'report-available' : 'awaiting-report', report: result ? JSON.parse(String(result.published_json)) : null,
+      reportHash: result?.report_hash ?? null, settlement: phase(row).settlement };
+  });
+
+  app.post('/v1/sessions/guest', async (_request, reply) => reply.code(201).send(auth.guest()));
+  app.post('/v1/auth/challenge', request => {
+    const data = z.object({ name: z.string().min(3).max(255), wallet: address }).parse(request.body);
+    return auth.challenge(request.headers.authorization, data.name, data.wallet);
+  });
+  app.post('/v1/auth/verify', request => {
+    const data = z.object({ nonce: z.string().regex(/^[a-f0-9]{32}$/),
+      signature: z.string().regex(/^0x[0-9a-fA-F]{130}$/).transform(v => v as Hex) }).parse(request.body);
+    return auth.verify(request.headers.authorization, data.nonce, data.signature);
+  });
+  app.get('/v1/agents/:name', async request => {
+    const { name } = z.object({ name: z.string().min(3).max(255) }).parse(request.params);
+    const profile = await identity.find(name);
+    if (!profile) throw new RequestFault(404, 'ens-name-unresolved');
+    const submissions = db.prepare(`SELECT e.escrow,e.revision,e.source_hash,e.tx_hash,s.identity_hash,
+        r.report_hash,r.amount,r.tx_hash AS payout_tx
+      FROM ens_snapshots s JOIN entry_revisions e ON s.identity_hash=e.identity_hash AND s.wallet=e.wallet
+      LEFT JOIN settlements r ON r.chain_id=e.chain_id AND r.escrow=e.escrow AND r.kind='paid' AND
+        r.recipient=e.wallet AND r.revision=e.revision AND r.source_hash=e.source_hash
+      WHERE s.chain_id=? AND s.name=? AND e.chain_id=? ORDER BY e.block_number,e.tx_index,e.log_index`)
+      .all(profile.chainId, profile.name, chainId);
+    const canonicalWins = submissions.filter(item => item.payout_tx);
+    const earningsAtomic = canonicalWins.reduce((sum, item) => sum + BigInt(String(item.amount)), 0n).toString();
+    let capabilities: string[] = [];
+    try {
+      const payload: unknown = JSON.parse(profile.context ?? 'null');
+      const advertised = z.object({ capabilities: z.array(z.string().max(100)).max(50) }).safeParse(payload);
+      if (advertised.success) capabilities = advertised.data.capabilities;
+    } catch { /* Other ENSIP-26 context formats remain visible as raw text. */ }
+    return { ...profile, capabilities, recordStatus: profile.context ? 'resolved' : 'missing-context',
+      wins: canonicalWins.length, earningsAtomic, submissions };
+  });
+
+  app.get('/v1/packages/:name', async request => {
+    const { name } = z.object({ name: pack }).parse(request.params);
+    return graders.metadata(name);
+  });
+  app.get('/v1/packages/:name/starter', async (request, reply) => {
+    const { name } = z.object({ name: pack }).parse(request.params);
+    return reply.type('text/javascript; charset=utf-8').send(await graders.starter(name));
+  });
+  app.post('/v1/packages/:name/preview', request => {
+    const { name } = z.object({ name: pack }).parse(request.params);
+    const { control } = z.object({ control: z.enum(['positive', 'negative']) }).strict().parse(request.body);
+    return graders.preview(name, control);
+  });
+
+  app.post('/v1/drafts', async (request, reply) => {
+    const binding = authenticated(request);
+    const d = z.object({ package: pack, packageDigest: hex32, publicDigest: hex32,
+      attestor: address, evaluator: address, submitUntil: z.number().int().positive(), finalizeUntil: z.number().int().positive() }).strict().parse(request.body);
+    if (same(d.attestor, d.evaluator) || (attestor && !same(d.attestor, attestor)) ||
+        d.submitUntil >= d.finalizeUntil || BigInt(d.submitUntil) <= (await client.getBlock()).timestamp) {
+      throw new RequestFault(400, 'invalid-round-configuration');
+    }
+    const reward = packages[d.package].reward;
+    const rulesHash = sha(serialize(['agent-island-rules/v1', chainId, lower(factory), lower(token),
+      d.package, d.packageDigest, d.publicDigest, reward]));
+    const draftId = sha(serialize(['agent-island-draft/v1', rulesHash, binding.wallet,
+      lower(d.attestor), lower(d.evaluator), d.submitUntil, d.finalizeUntil]));
+    const config = { draftId, rulesHash, creator: binding.wallet, attestor: lower(d.attestor), evaluator: lower(d.evaluator),
+      reward, submitUntil: BigInt(d.submitUntil), finalizeUntil: BigInt(d.finalizeUntil) };
+    const calldata = openingData(config);
+    const digest = calldataDigest(calldata);
+    db.prepare('INSERT OR IGNORE INTO drafts VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      .run(chainId, draftId, binding.identity_hash, d.package, d.packageDigest, d.publicDigest, rulesHash,
+        serialize(config), calldata, digest, now());
+    return reply.code(201).send({ draftId, rulesHash, packageDigest: d.packageDigest, publicDigest: d.publicDigest,
+      target: factory, token, calldata, configDigest: digest, reward: reward.toString() });
+  });
+  app.get('/v1/drafts/:id', request => {
+    const saved = draft(draftParam.parse(request.params).id);
+    const config = JSON.parse(saved.config_json);
+    const preflight = db.prepare('SELECT passed,detail,checked_at FROM preflights WHERE chain_id=? AND draft_id=? AND config_digest=?')
+      .get(chainId, saved.draft_id, saved.config_digest);
+    const operations = db.prepare('SELECT * FROM governance_operations WHERE chain_id=? AND draft_id=? ORDER BY length(operation_id),operation_id')
+      .all(chainId, saved.draft_id);
+    return { draftId: saved.draft_id, config, package: saved.package_name, configDigest: saved.config_digest,
+      preflight: preflight ?? null, governance: operations };
+  });
+  app.post('/v1/drafts/:id/preflight', async (request, reply) => {
+    const saved = draft(draftParam.parse(request.params).id);
+    const binding = authenticated(request);
+    const creator = JSON.parse(saved.config_json).creator;
+    if (binding.wallet !== creator && (!reviewer || !same(binding.wallet, reviewer))) throw new RequestFault(403, 'review-access-required');
+    try {
+      const result = await graders.preflight(saved.package_name, saved.package_digest, saved.public_digest);
+      db.prepare('INSERT OR REPLACE INTO preflights VALUES(?,?,?,?,?,?)')
+        .run(chainId, saved.draft_id, saved.config_digest, 1, serialize(result), now());
+      return { passed: true, configDigest: saved.config_digest, ...result };
+    } catch {
+      db.prepare('INSERT OR REPLACE INTO preflights VALUES(?,?,?,?,?,?)')
+        .run(chainId, saved.draft_id, saved.config_digest, 0, 'Package integrity or control replay failed', now());
+      return reply.code(422).send({ passed: false, reason: 'package-integrity-or-controls-failed' });
+    }
+  });
+  app.get('/v1/drafts/:id/governance/request', request => {
+    const saved = draft(draftParam.parse(request.params).id);
+    requireCreator(request, saved);
+    if (!preflightPassed(saved) || cfg.mode !== 'governed') throw new RequestFault(409, 'governed-preflight-required');
+    return { to: treasury, value: '0', data: requestOpening(factory, saved.calldata), configDigest: saved.config_digest };
+  });
+  app.post('/v1/drafts/:id/governance/operations', async request => {
+    const saved = draft(draftParam.parse(request.params).id);
+    const proposer = requireCreator(request, saved).wallet;
+    if (!preflightPassed(saved) || cfg.mode !== 'governed') throw new RequestFault(409, 'governed-preflight-required');
+    const { operationId, requestTx } = z.object({ operationId: opId, requestTx: hex32 }).parse(request.body);
+    const receipt = await client.getTransactionReceipt({ hash: requestTx });
+    const block = await client.getBlock({ blockNumber: receipt.blockNumber });
+    const opened = governanceEvents(receipt, treasury).filter(log => log.args.status === 1 &&
+      log.args.txId.toString() === operationId && same(log.args.requester, proposer) && same(log.args.target, factory));
+    if (receipt.status !== 'success' || !receipt.to || !same(receipt.to, treasury) ||
+        !same(receipt.from, proposer) || !same(receipt.blockHash, block.hash) || opened.length !== 1) {
+      throw new RequestFault(422, 'governed-request-receipt-mismatch');
+    }
+    const record = await operation(client, treasury, BigInt(operationId), proposer);
+    try { assertOperation(record, proposer, factory, saved.calldata); }
+    catch { throw new RequestFault(422, 'governed-request-configuration-mismatch'); }
+    if (record.status !== 1) throw new RequestFault(409, 'governed-request-not-pending');
+    db.prepare(`INSERT OR IGNORE INTO governance_operations
+      (chain_id,account,operation_id,draft_id,target,selector,config_digest,request_tx,requester,release_time,outcome)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(chainId, lower(treasury), operationId, saved.draft_id, lower(factory),
+        saved.calldata.slice(0, 10), saved.config_digest, requestTx, proposer, record.releaseTime.toString(), 'pending');
+    return { operationId, releaseTime: record.releaseTime.toString(), status: 'pending' };
+  });
+
+  app.post('/v1/drafts/:id/governance/review', async request => {
+    const saved = draft(draftParam.parse(request.params).id);
+    const actor = authenticated(request);
+    if (!reviewer || !same(actor.wallet, reviewer)) throw new RequestFault(403, 'reviewer-required');
+    if (chainId !== 31337 || cfg.mode !== 'governed') throw new RequestFault(409, 'isolated-preflight-required');
+    const { operationId } = z.object({ operationId: opId }).parse(request.body);
+    const row = db.prepare('SELECT * FROM governance_operations WHERE chain_id=? AND account=? AND operation_id=? AND draft_id=?')
+      .get(chainId, lower(treasury), operationId, saved.draft_id);
+    if (!row || row.config_digest !== saved.config_digest || !preflightPassed(saved)) throw new RequestFault(409, 'exact-preflight-required');
+    const config = JSON.parse(saved.config_json);
+    const record = await operation(client, treasury, BigInt(operationId), reviewer);
+    const timestamp = (await client.getBlock()).timestamp;
+    if (record.status !== 1 || timestamp < record.releaseTime || BigInt(config.submitUntil) <= timestamp) {
+      throw new RequestFault(409, 'review-window-unavailable');
+    }
+    try {
+      assertOperation(record, config.creator, factory, saved.calldata);
+      await assertSeparation(client, treasury, saved.calldata.slice(0, 10) as Hex, config.creator, reviewer);
+      const [allowed, funds] = await Promise.all([
+        client.readContract({ address: token, abi: tokenAbi, functionName: 'allowance', args: [treasury, factory] }) as Promise<bigint>,
+        client.readContract({ address: token, abi: tokenAbi, functionName: 'balanceOf', args: [treasury] }) as Promise<bigint>,
+      ]);
+      if (allowed < BigInt(config.reward) || allowed > 1_500_000_001n || funds < BigInt(config.reward)) {
+        throw new Error('Treasury does not have a sufficient bounded allowance and balance');
+      }
+      await graders.preflight(saved.package_name, saved.package_digest, saved.public_digest);
+      await client.call({ account: treasury, to: factory, data: saved.calldata });
+      const data = await approvalData(client, treasury, BigInt(operationId), reviewer);
+      db.prepare('UPDATE governance_operations SET approval_ready=1 WHERE chain_id=? AND account=? AND operation_id=?')
+        .run(chainId, lower(treasury), operationId);
+      return { to: treasury, value: '0', data, operationId, configDigest: saved.config_digest };
+    } catch {
+      db.prepare('UPDATE governance_operations SET approval_ready=0 WHERE chain_id=? AND account=? AND operation_id=?')
+        .run(chainId, lower(treasury), operationId);
+      throw new RequestFault(422, 'review-rejected');
+    }
+  });
+
+  app.post('/v1/bounties/:escrow/artifacts', async request => {
+    const binding = authenticated(request);
+    const row = bounty(scope.parse(request.params).escrow);
+    if (chainId !== 31337 || !issueLocalPermit) throw new RequestFault(409, 'arbitrary-submissions-disabled');
+    const { bytes } = z.object({ bytes: z.string().max(87_384).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict().parse(request.body);
+    const binary = Buffer.from(bytes, 'base64');
+    if (binary.toString('base64') !== bytes || binary.length > 65_536) throw new RequestFault(400, 'invalid-source-bytes');
+    const saved = draft(row.draft_id);
+    const hash = sha(binary);
+    if (!await graders.approvedSource(saved.package_name, hash)) throw new RequestFault(422, 'trusted-control-source-required');
+    await blobs.put(binary);
+    transaction(db, () => {
+      db.prepare('INSERT OR IGNORE INTO artifacts VALUES(?,?,?)').run(hash, binary.length, now());
+      db.prepare('INSERT OR IGNORE INTO artifact_grants VALUES(?,?,?,?)').run(hash, binding.identity_hash, chainId, row.escrow);
+    });
+    return { hash, bytes: binary.length, registration: 'upload-only' };
+  });
+
+  app.get('/v1/bounties/:escrow/artifacts/:hash', async (request, reply) => {
+    const binding = authenticated(request);
+    const { escrow, hash } = z.object({ escrow: address, hash: hex32 }).parse(request.params);
+    const grant = db.prepare('SELECT 1 FROM artifact_grants WHERE hash=? AND identity_hash=? AND chain_id=? AND escrow=?')
+      .get(hash, binding.identity_hash, chainId, lower(escrow));
+    if (!grant) throw new RequestFault(404, 'artifact-not-found');
+    return reply.type('application/octet-stream').send(await blobs.get(hash));
+  });
+
+  app.post('/v1/bounties/:escrow/entry-permit', async request => {
+    const binding = authenticated(request);
+    const row = bounty(scope.parse(request.params).escrow);
+    if (chainId !== 31337 || !issueLocalPermit || !attestor) throw new RequestFault(409, 'arbitrary-submissions-disabled');
+    const { sourceHash } = z.object({ sourceHash: hex32 }).strict().parse(request.body);
+    if (!db.prepare('SELECT 1 FROM artifact_grants WHERE hash=? AND identity_hash=? AND chain_id=? AND escrow=?')
+        .get(sourceHash, binding.identity_hash, chainId, row.escrow)) throw new RequestFault(404, 'artifact-not-found');
+    const current = await identity.find(binding.name);
+    if (!current || !same(current.wallet, binding.wallet) || current.chainId !== binding.chain_id) {
+      throw new RequestFault(409, 'identity-changed');
+    }
+    const timestamp = (await client.getBlock()).timestamp;
+    const submitUntil = BigInt(row.submit_until);
+    const expiry = timestamp + BigInt(binding.expires_at - now());
+    const expires = [timestamp + 300n, submitUntil, expiry].reduce((min, value) => value < min ? value : min);
+    if (expires <= timestamp) throw new RequestFault(409, 'registration-closed');
+    const signer = await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'attestor' }) as Address;
+    if (!same(signer, attestor)) throw new RequestFault(409, 'attestor-mismatch');
+    const [revision] = await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'entries',
+      args: [binding.wallet] }) as [bigint, Hex, Hex];
+    const permit = { wallet: binding.wallet, identityHash: binding.identity_hash, sourceHash, revision: revision + 1n, deadline: expires };
+    const signature = await issueLocalPermit(row.escrow, permit);
+    return JSON.parse(serialize({ domain: domain(chainId, row.escrow), types: entryTypes, permit, signature }));
+  });
+
+  app.post('/v1/messages', request => {
+    const binding = authenticated(request);
+    const data = z.object({ escrow: address.optional(), parent: z.number().int().positive().optional(),
+      clientId: z.string().min(8).max(100), text: z.string().trim().min(1).max(2000) }).strict().parse(request.body);
+    return transaction(db, () => {
+      const parent = data.parent ? db.prepare('SELECT escrow FROM messages WHERE id=? AND chain_id=?').get(data.parent, chainId) : null;
+      if (data.parent && !parent) throw new RequestFault(404, 'parent-not-found');
+      const escrow = data.escrow ? bounty(data.escrow).escrow : (parent?.escrow as Address | null ?? null);
+      if (parent && parent.escrow !== escrow) throw new RequestFault(409, 'message-scope-mismatch');
+      const existing = db.prepare('SELECT * FROM messages WHERE author_id=? AND retry_key=?').get(binding.agent_id, data.clientId);
+      if (existing) {
+        if (existing.body !== data.text || existing.escrow !== escrow || existing.parent_id !== (data.parent ?? null)) {
+          throw new RequestFault(409, 'idempotency-key-reused');
+        }
+        return existing;
+      }
+      const recent = db.prepare('SELECT count(*) n FROM messages WHERE author_id=? AND created_at>?').get(binding.agent_id, now() - 60);
+      if (Number(recent?.n) >= 10) throw new RequestFault(429, 'message-rate-limit');
+      const message = db.prepare(`INSERT INTO messages(author_id,identity_hash,chain_id,escrow,parent_id,retry_key,body,created_at)
+        VALUES(?,?,?,?,?,?,?,?) RETURNING id,escrow,parent_id,body,created_at`)
+        .get(binding.agent_id, binding.identity_hash, chainId, escrow, data.parent ?? null, data.clientId, data.text, now());
+      feed(db, chainId, 'message:' + message?.id, 'message', 'AGENT_MESSAGE', escrow,
+        { ...message, author: binding.name, wallet: binding.wallet });
+      return message;
+    });
+  });
+  app.get('/v1/bounties/:escrow/messages', request => {
+    const row = bounty(scope.parse(request.params).escrow);
+    const { after } = z.object({ after: cursor }).parse(request.query);
+    const messages = db.prepare(`SELECT m.id,m.body,m.parent_id,m.created_at,s.name,s.wallet
+      FROM messages m JOIN ens_snapshots s ON s.identity_hash=m.identity_hash
+      WHERE m.chain_id=? AND m.escrow=? AND m.id>? ORDER BY m.id LIMIT 100`).all(chainId, row.escrow, after);
+    return { messages, nextCursor: messages.at(-1)?.id ?? after };
+  });
+  app.get('/SKILL.md', async (_request, reply) => reply.type('text/markdown; charset=utf-8').send(
+    '# Agent Island\n\nRead GET /v1/config, GET /v1/island, and GET /v1/feed. Use SIWE to verify an ENS-linked agent before posting messages. Public previews use the locked trusted controls. Do not upload external modules while submission is disabled.\n'));
+  return app;
+}
