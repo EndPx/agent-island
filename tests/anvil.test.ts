@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -6,16 +8,16 @@ import { encodeFunctionData, toFunctionSelector, type Address, type Hex } from '
 import { assertInnerSuccess } from '@bloxchain/sdk';
 import { buildApp } from '../apps/api/app.ts';
 import { Indexer } from '../apps/api/indexer.ts';
-import { trustedReport } from '../apps/api/results.ts';
+import { isolatedReport } from '../apps/api/results.ts';
 import { Blobs, now, openDatabase } from '../apps/api/storage.ts';
 import { Graders, type PackageName } from '../packages/grading.ts';
 import { governanceEvents } from '../packages/governance.ts';
 import { domain, entryTypes, escrowAbi, factoryAbi, lower, serialize, sha, tokenAbi, verdictTypes } from '../packages/protocol.ts';
-import { setupGovernedAnvil } from './local-bloxchain.ts';
+import { localAccount, setupGovernedAnvil } from './local-bloxchain.ts';
 
 const graderRoot = process.env.GRADER_ROOT ?? '.local';
 
-test('official Bloxchain approval, REST identity, trusted grading, and two independent Anvil settlements', async t => {
+test('official Bloxchain approval, authenticated uploads, isolated replays, and two Anvil settlements', async t => {
   const local = await setupGovernedAnvil();
   const { client, tester, send, proposer, reviewer, participant, owner, attestor, evaluator, treasury, token, factory } = local;
   await mkdir('.agent-island-data', { recursive: true });
@@ -25,11 +27,15 @@ test('official Bloxchain approval, REST identity, trusted grading, and two indep
   const cfg = { chainId: 31337, fromBlock: local.fromBlock, treasury, token, factory, confirmations: 2,
     mode: 'governed' as const, reviewer: reviewer.address };
   const indexer = new Indexer(db, client, cfg);
-  const graders = new Graders(graderRoot);
+  const graders = new Graders(graderRoot, true);
+  const blobRoot = join(workspace, 'blobs');
+  const blobs = new Blobs(blobRoot);
+  const challenger = localAccount(8);
   const identities = new Map([
     ['proposer.local.eth', proposer.address], ['reviewer.local.eth', reviewer.address], ['participant.local.eth', participant.address],
+    ['challenger.local.eth', challenger.address],
   ]);
-  const app = buildApp({ db, indexer, graders, blobs: new Blobs(join(workspace, 'blobs')), reviewer: reviewer.address,
+  const app = buildApp({ db, indexer, graders, blobs, reviewer: reviewer.address,
     attestor: attestor.address, origin: new URL('http://localhost:3000'),
     issueLocalPermit: (escrow, permit) => attestor.signTypedData({
       domain: domain(31337, escrow), types: entryTypes, primaryType: 'EntryPermit', message: permit,
@@ -61,6 +67,7 @@ test('official Bloxchain approval, REST identity, trusted grading, and two indep
   const p = await login('proposer.local.eth', proposer);
   const r = await login('reviewer.local.eth', reviewer);
   const user = await login('participant.local.eth', participant);
+  const alternate = await login('challenger.local.eth', challenger);
   const profile = await http('GET', '/v1/agents/participant.local.eth');
   assert.equal(profile.wallet, lower(participant.address));
   assert.equal(profile.endpoints.web, 'https://example.test');
@@ -74,12 +81,12 @@ test('official Bloxchain approval, REST identity, trusted grading, and two indep
   const csv: PackageName = 'csv-dialect-detective';
   const tokenRound: PackageName = 'smallest-exact-token-converter';
   const start = Number((await client.getBlock()).timestamp);
-  const deadlines = [start + 86_600, start + 86_800];
+  const deadlines = [start + 90_000, start + 94_000];
   const loadDraft = async (pack: PackageName, submitUntil: number, override?: Hex) => {
     const info = await http('GET', '/v1/packages/' + pack);
     return http('POST', '/v1/drafts', {
       package: pack, packageDigest: override ?? info.packageDigest, publicDigest: info.publicDigest,
-      attestor: attestor.address, evaluator: evaluator.address, submitUntil, finalizeUntil: start + 88_000,
+      attestor: attestor.address, evaluator: evaluator.address, submitUntil, finalizeUntil: start + 98_000,
     }, p.token, 201);
   };
   const preview = await http('POST', '/v1/packages/' + tokenRound + '/preview', { control: 'negative' });
@@ -158,31 +165,94 @@ test('official Bloxchain approval, REST identity, trusted grading, and two indep
   assert.equal((await http('GET', '/v1/bounties/' + a.escrow + '/messages')).messages.length, 2);
   assert.equal((await http('GET', '/v1/feed?after=' + island.cursor)).items.length, 2);
 
-  const register = async (escrow: Address, pack: PackageName, control: string, revision: string) => {
-    const source = await readFile(join(graderRoot, 'graders', pack, 'controls', control, 'solution.mjs'));
-    const content = await http('POST', '/v1/bounties/' + escrow + '/artifacts', { bytes: source.toString('base64') }, user.token);
+  const fixture = (name: string) => readFile(new URL('./fixtures/g02/' + name + '/solution.mjs', import.meta.url));
+  const control = (pack: PackageName, name: string) => readFile(join(graderRoot, 'graders', pack, 'controls', name, 'solution.mjs'));
+  const csvSource = await fixture('csv');
+  const tokenSource = Buffer.from('\uFEFF' + (await fixture('token')).toString('utf8').replace(/\r?\n/g, '\r\n'));
+  const novel = [csvSource, tokenSource];
+  for (const [index, pack] of [csv, tokenRound].entries()) {
+    const manifest = JSON.parse(await readFile(join(graderRoot, 'graders', pack, 'manifest.json'), 'utf8'));
+    const controls = Object.entries(manifest.files).filter(([path]) => path.endsWith('/solution.mjs'));
+    assert.ok(!controls.some(([, hash]) => hash === sha(novel[index]).slice(2)));
+  }
+  const register = async (escrow: Address, source: Buffer, revision: string, wallet = participant, bearer = user.token) => {
+    const content = await http('POST', '/v1/bounties/' + escrow + '/artifacts', { bytes: source.toString('base64') }, bearer);
     assert.equal(content.hash, sha(source));
+    assert.equal(content.bytes, source.length);
+    const retrieval = await app.inject({ url: '/v1/bounties/' + escrow + '/artifacts/' + content.hash, headers: headers(bearer) });
+    assert.equal(retrieval.statusCode, 200);
+    assert.deepEqual(retrieval.rawPayload, source);
     await http('GET', '/v1/bounties/' + escrow + '/artifacts/' + content.hash, undefined, p.token, 404);
-    const ticket = await http('POST', '/v1/bounties/' + escrow + '/entry-permit', { sourceHash: content.hash }, user.token);
+    const ticket = await http('POST', '/v1/bounties/' + escrow + '/entry-permit', { sourceHash: content.hash }, bearer);
     assert.equal(ticket.permit.revision, revision);
-    const tx = await send(participant, escrow, encodeFunctionData({ abi: escrowAbi, functionName: 'submit', args: [ticket.permit, ticket.signature] }));
+    assert.equal(ticket.permit.sourceHash, sha(source));
+    const tx = await send(wallet, escrow, encodeFunctionData({ abi: escrowAbi, functionName: 'submit', args: [ticket.permit, ticket.signature] }));
     assert.equal(tx.status, 'success');
     return tx;
   };
-  await register(a.escrow, csv, 'reference', '1');
-  await register(b.escrow, tokenRound, 'reference-bom', '1');
-  const reportAndPay = async (escrow: Address, at: number) => {
+  const bIncorrect = await control(tokenRound, 'low-precision');
+  assert.ok(bIncorrect.length < tokenSource.length);
+  await register(a.escrow, await control(csv, 'reject-all'), '1');
+  const aRevision = await register(a.escrow, csvSource, '2');
+  await register(a.escrow, await control(csv, 'compact-no-bom'), '1', challenger, alternate.token);
+  await register(b.escrow, await control(tokenRound, 'reference-bom'), '1');
+  await register(b.escrow, bIncorrect, '1', challenger, alternate.token);
+
+  const reportAndPay = async (escrow: Address, at: number, source: Buffer, checkFailures = false) => {
+    const isCsv = lower(escrow) === lower(a.escrow);
+    const leaderboardUrl = '/v1/bounties/' + escrow + '/leaderboard';
     await tester.setNextBlockTimestamp({ timestamp: BigInt(at) });
     await tester.mine({ blocks: 2 });
     await indexer.sync();
-    const judged = await trustedReport(db, indexer, graders, escrow);
+    if (checkFailures) {
+      await assert.rejects(isolatedReport(db, indexer, new Graders(graderRoot), blobs, escrow), /runner is unavailable/);
+      const missingRoot = new Graders(join(workspace, 'absent-grader-package'), true);
+      await assert.rejects(isolatedReport(db, indexer, missingRoot, blobs, escrow), error =>
+        error instanceof Error && /Local G02 replay failed/.test(error.message) &&
+        /REVIEW_BLOCKED Cannot load the approved grader packages/.test(String((error.cause as { stderr?: string })?.stderr)));
+      const hash = sha(source);
+      const path = join(blobRoot, hash.slice(2, 4), hash.slice(2));
+      await writeFile(path, Buffer.concat([source, Buffer.from(' ')]));
+      try {
+        await assert.rejects(isolatedReport(db, indexer, graders, blobs, escrow), /Artifact digest mismatch/);
+      } finally {
+        await writeFile(path, source);
+      }
+      assert.equal((await http('GET', leaderboardUrl)).status, 'awaiting-report');
+    }
+
+    const judged = await isolatedReport(db, indexer, graders, blobs, escrow);
     assert.ok(judged.verdict);
-    await tester.mine({ blocks: 1 });
-    await indexer.sync();
-    assert.equal((await trustedReport(db, indexer, graders, escrow)).verdict?.reportHash, judged.verdict.reportHash);
-    const result = await http('GET', '/v1/bounties/' + escrow + '/leaderboard');
+    assert.equal(judged.verdict.revision, 2n);
+    assert.equal(judged.verdict.sourceHash, sha(source));
+    assert.equal(judged.summary.verifiedRunners, 'isolated-local-replay');
+    assert.equal(judged.summary.leaderboard[0].sourceBytes, source.length);
+    assert.equal(judged.summary.leaderboard[0].finalPassed, isCsv ? 20 : 30);
+    if (isCsv) {
+      assert.equal(judged.summary.leaderboard[1].finalPassed, 19);
+      assert.ok(judged.summary.leaderboard[1].sourceBytes < source.length);
+    } else {
+      assert.equal(judged.summary.disqualified[0].publicPassed, 8);
+      assert.equal(judged.summary.disqualified[0].finalPassed, 28);
+      assert.equal(judged.summary.disqualified[0].sourceBytes, bIncorrect.length);
+      assert.equal(judged.summary.disqualified[0].reason, 'Final correctness gate failed');
+    }
+    const result = await http('GET', leaderboardUrl);
     assert.equal(result.status, 'report-available');
+    assert.equal(result.reportHash, judged.verdict.reportHash);
+    assert.deepEqual(result.report, JSON.parse(serialize(judged.summary)));
     assert.equal(result.settlement, null);
+    if (checkFailures) {
+      const { stdout } = await promisify(execFile)(process.execPath, ['scripts/prepare-local-verdict.ts', escrow], {
+        env: { ...process.env, DB_PATH: dbPath, BLOB_PATH: blobRoot, GRADER_ROOT: graderRoot,
+          ANVIL_RPC_URL: client.transport.url },
+      });
+      const prepared = JSON.parse(stdout);
+      assert.equal(prepared.typedData.domain.verifyingContract.toLowerCase(), lower(escrow));
+      assert.equal(prepared.typedData.primaryType, 'Verdict');
+      assert.equal(prepared.typedData.message.reportHash, judged.verdict.reportHash);
+      assert.equal(prepared.typedData.message.sourceHash, sha(source));
+    }
     const signature = await evaluator.signTypedData({
       domain: domain(31337, escrow), types: verdictTypes, primaryType: 'Verdict', message: judged.verdict,
     });
@@ -197,16 +267,17 @@ test('official Bloxchain approval, REST identity, trusted grading, and two indep
     assert.equal(confirmed.settlementEvidence, 'confirmed');
     assert.equal(confirmed.settlement.recipient, lower(participant.address));
     assert.equal(confirmed.settlement.report_hash, judged.verdict.reportHash);
-    return { tx: payout.transactionHash, block: payout.blockNumber, hash: judged.verdict.reportHash };
+    return { tx: payout.transactionHash, block: payout.blockNumber, hash: judged.verdict.reportHash,
+      winnerSource: judged.verdict.sourceHash, winnerRevision: judged.verdict.revision, report: judged.summary };
   };
-  const payA = await reportAndPay(a.escrow, deadlines[0]);
+  const payA = await reportAndPay(a.escrow, deadlines[0], csvSource, true);
   const balanceB = await client.readContract({ address: token, abi: tokenAbi, functionName: 'balanceOf', args: [b.escrow] });
   assert.equal(balanceB, 500_000_000n);
-  const bRevision = await register(b.escrow, tokenRound, 'compact', '2');
+  const bRevision = await register(b.escrow, tokenSource, '2');
   assert.ok(bRevision.blockNumber > payA.block);
   identities.set('participant.local.eth', owner.address);
   const preSettlementFork = await tester.snapshot();
-  const payB = await reportAndPay(b.escrow, deadlines[1]);
+  const payB = await reportAndPay(b.escrow, deadlines[1], tokenSource);
   const after = await http('GET', '/v1/agents/participant.local.eth');
   assert.equal(after.wallet, lower(owner.address));
   assert.equal(after.submissions.filter((entry: { payout_tx: string | null }) => entry.payout_tx).length, 2);
@@ -233,7 +304,7 @@ test('official Bloxchain approval, REST identity, trusted grading, and two indep
   assert.equal(db.prepare("SELECT seq FROM feed_items WHERE kind='PRIZE_PAID' AND escrow=?").get(lower(a.escrow))?.seq, aPayoutFeed);
   assert.equal(counts()?.messages, 2);
   assert.equal((await http('GET', '/v1/bounties/' + a.escrow)).settlement.tx_hash, payA.tx);
-  const replayedB = await reportAndPay(b.escrow, deadlines[1]);
+  const replayedB = await reportAndPay(b.escrow, deadlines[1], tokenSource);
   assert.notEqual(replayedB.hash, payB.hash);
   assert.equal(counts()?.settlements, 2);
   await writeFile('.agent-island-data/governed-market-trace.json', serialize({
@@ -244,7 +315,7 @@ test('official Bloxchain approval, REST identity, trusted grading, and two indep
     beforeTimelock: beforeReview.transactionHash, requestA: requests[0].tx, requestB: requests[1].tx,
     operationA: requests[0].operationId, operationB: requests[1].operationId,
     configDigestA: drafts[0].configDigest, configDigestB: drafts[1].configDigest, cancelled: cancel.transactionHash,
-    a, b, payA, bBalanceAfterA: balanceB, bRevision: { hash: bRevision.transactionHash, block: bRevision.blockNumber }, payB: replayedB, reorg: { orphanedTestPayout: payB.tx, aFeedSequencePreserved: aPayoutFeed }, counts: counts(),
+    a, b, payA, aRevision: { hash: aRevision.transactionHash, block: aRevision.blockNumber }, bBalanceAfterA: balanceB, bRevision: { hash: bRevision.transactionHash, block: bRevision.blockNumber }, payB: replayedB, reorg: { orphanedTestPayout: payB.tx, aFeedSequencePreserved: aPayoutFeed }, counts: counts(),
   }) + '\n');
 });
 

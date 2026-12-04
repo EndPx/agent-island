@@ -3,7 +3,7 @@ import { createPublicClient, getAddress, http, type Address, type Hex } from 'vi
 import { foundry, sepolia } from 'viem/chains';
 import { privateKeyToAccount } from 'viem/accounts';
 import { z } from 'zod';
-import { Graders } from '../../packages/grading.ts';
+import { Graders, isLoopbackAnvil } from '../../packages/grading.ts';
 import { officialLineage } from '../../packages/governance.ts';
 import { ensProvider } from '../../packages/identity.ts';
 import { artifact, domain, entryTypes, factoryAbi, same, tokenAbi, type Artifact } from '../../packages/protocol.ts';
@@ -19,11 +19,12 @@ const settings = z.object({
   API_ORIGIN: z.url(), GRADER_ROOT: z.string().min(1), DB_PATH: z.string().default('.agent-island-data/market.sqlite'),
   BLOB_PATH: z.string().default('.agent-island-data/blobs'), PORT: z.coerce.number().int().min(1024).max(65535).default(3000),
   INDEXER_MODE: z.enum(['governed', 'anvil-fixture']).default('governed'),
+  LOCAL_G02: z.literal('1').optional(),
   LOCAL_ATTESTOR_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value as Hex).optional(),
 }).parse(process.env);
 const chain = settings.CHAIN_ID === '31337' ? foundry : sepolia;
 const localKey = settings.LOCAL_ATTESTOR_KEY;
-if (localKey && (chain.id !== 31337 || !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(settings.RPC_URL))) {
+if ((localKey || settings.LOCAL_G02) && (chain.id !== 31337 || !isLoopbackAnvil(settings.RPC_URL))) {
   throw new Error('A local attestor is permitted only on loopback Anvil');
 }
 const localAttestor = localKey ? privateKeyToAccount(localKey) : undefined;
@@ -63,7 +64,7 @@ if (chain.id === 11155111) await officialLineage(client, treasury);
 const db = openDatabase(resolve(settings.DB_PATH));
 const indexer = new Indexer(db, client, { chainId: chain.id, fromBlock: settings.START_BLOCK,
   factory, treasury, token, confirmations: 2, mode: settings.INDEXER_MODE, reviewer: settings.REVIEWER });
-const app = buildApp({ db, indexer, blobs: new Blobs(settings.BLOB_PATH), graders: new Graders(settings.GRADER_ROOT),
+const app = buildApp({ db, indexer, blobs: new Blobs(settings.BLOB_PATH), graders: new Graders(settings.GRADER_ROOT, settings.LOCAL_G02 === '1'),
   identity, origin, reviewer: settings.REVIEWER, attestor: localAttestor?.address ?? settings.ATTESTOR,
   issueLocalPermit: localAttestor ? (escrow, permit) => localAttestor.signTypedData({
     domain: domain(chain.id, escrow), types: entryTypes, primaryType: 'EntryPermit', message: permit,

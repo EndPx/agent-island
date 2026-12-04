@@ -1,10 +1,10 @@
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { sha } from './protocol.ts';
-import type { Hex } from 'viem';
+import { serialize, sha } from './protocol.ts';
+import type { Address, Hex } from 'viem';
 
 const run = promisify(execFile);
 export const packages = {
@@ -19,8 +19,37 @@ export const packages = {
 } as const;
 export type PackageName = keyof typeof packages;
 
+export const isLoopbackAnvil = (url: unknown): boolean =>
+  typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(url);
+
+type Position = { blockNumber: number; transactionIndex: number; logIndex: number };
+export type GradeRow = {
+  wallet: Address; position: Position; sourceSha256: string; sourceBytes: number;
+  publicPassed: number; finalPassed: number; rank?: number; reason?: string;
+};
+type GradeReport = {
+  status: 'winner' | 'no-eligible-winner'; reportSha256: string; leaderboard: GradeRow[]; disqualified: GradeRow[];
+  winner: Pick<GradeRow, 'wallet' | 'position' | 'sourceSha256'> | null;
+};
+type Snapshot = {
+  cutoffBlock: number; registrations: (Position & {
+    wallet: Address; registeredSha256: string; source: string; sourceBase64: string;
+  })[];
+};
+
+const project = fileURLToPath(new URL('..', import.meta.url));
+function wslPath(path: string) {
+  const match = /^([A-Z]):[\\/](.*)$/i.exec(path);
+  if (!match) throw new Error('The local G02 bridge requires a Windows drive path');
+  return '/mnt/' + match[1].toLowerCase() + '/' + match[2].replaceAll('\\', '/');
+}
+
 export class Graders {
-  constructor(root: string) { this.root = resolve(root); }
+  constructor(root: string, isolatedLocal = false) {
+    this.root = resolve(root);
+    this.isolatedLocal = isolatedLocal;
+  }
+  readonly isolatedLocal: boolean;
   private readonly root: string;
 
   private file(name: PackageName, subpath: string) {
@@ -93,26 +122,50 @@ export class Graders {
       positivePassed: positive.publicPassed, negativePassed: negative.publicPassed, replayDigest: sha(first.stdout) };
   }
 
-  async trustedSourceLocation(name: PackageName, hash: Hex) {
-    const control = await this.approvedSource(name, hash);
-    if (!control) throw new Error('Only a registered trusted control can be run locally');
-    const file = this.file(name, 'controls/' + control + '/solution.mjs');
-    if (sha(await readFile(file)) !== hash) throw new Error('Registered source digest mismatch');
-    return pathToFileURL(file).href;
-  }
-
-  async gradeReplay(name: PackageName, registrationsFile: string) {
-    await this.metadata(name);
-    const script = this.file(name, 'grader.mjs');
-    const first = await this.node(script, ['grade', registrationsFile]);
-    const second = await this.node(script, ['grade', registrationsFile]);
-    if (first.stdout !== second.stdout) throw new Error('Final report replay diverged');
-    return JSON.parse(first.stdout);
-  }
-  async approvedSource(name: PackageName, hash: Hex) {
-    await this.metadata(name);
-    const manifest = JSON.parse(await readFile(this.file(name, 'manifest.json'), 'utf8'));
-    const approved = name === 'smallest-exact-token-converter' ? ['compact', 'reference-bom'] : ['reference'];
-    return approved.find(control => manifest.files['controls/' + control + '/solution.mjs'] === hash.slice(2));
+  async gradeRegistered(name: PackageName, snapshot: Snapshot) {
+    if (!this.isolatedLocal || process.platform !== 'win32') {
+      throw new Error('Local isolated runner is unavailable. Run the backend on Windows with WSL Ubuntu.');
+    }
+    const requests = join(project, '.local', 'g02-requests');
+    await mkdir(requests, { recursive: true });
+    const directory = await mkdtemp(join(requests, 'registration-'));
+    const request = join(directory, 'snapshot.json');
+    const bytes = Buffer.from(serialize({ package: name, ...snapshot }));
+    try {
+      await writeFile(request, bytes, { mode: 0o600, flag: 'wx' });
+      const { SystemRoot, WINDIR } = process.env;
+      const program = join(SystemRoot ?? 'C:\Windows', 'System32', 'wsl.exe');
+      const args = ['-d', 'Ubuntu', '-u', 'root', '-e', '/usr/bin/env', '-i', 'PATH=/usr/bin:/bin',
+        '/bin/bash', wslPath(join(project, 'g02', 'linux-replay.sh')),
+        '--registered', wslPath(request), wslPath(this.root)];
+      const { stdout } = await run(program, args, {
+        cwd: project, env: { SystemRoot, WINDIR }, timeout: 300_000, maxBuffer: 2_000_000, windowsHide: true,
+      });
+      const proof = JSON.parse(stdout) as {
+        status: string; mode: string; requestSha256: string;
+        runners: { name: string }[];
+        manifests: { round: string; manifestSha256: string }[];
+        reports: Record<string, GradeReport>;
+      };
+      const round = name === 'csv-dialect-detective' ? 'A' : 'B';
+      const report = proof.reports?.[round + ' registered'];
+      if (proof.status !== 'PASS_LOCAL' || proof.mode !== 'registered' ||
+          '0x' + proof.requestSha256 !== sha(bytes) ||
+          proof.runners?.map(runner => runner.name).join(',') !== 'runner-a,runner-b' ||
+          !proof.manifests?.some(manifest => manifest.round === round &&
+            '0x' + manifest.manifestSha256 === packages[name].manifest) ||
+          !report || !/^[a-f0-9]{64}$/.test(report.reportSha256) ||
+          !['winner', 'no-eligible-winner'].includes(report.status) ||
+          (report.status === 'winner') !== (report.winner !== null)) {
+        throw new Error('Isolated replay proof is invalid');
+      }
+      return report;
+    } catch (error) {
+      throw new Error('Local G02 replay failed: ' + (error instanceof Error && 'code' in error ? error.code :
+        error instanceof Error ? error.message : 'unknown runner error'), { cause: error });
+    } finally {
+      await unlink(request).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
+      await rmdir(directory);
+    }
   }
 }

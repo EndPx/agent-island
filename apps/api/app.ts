@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Buffer } from 'node:buffer';
 import { getAddress, type Address, type Hex } from 'viem';
 import { z } from 'zod';
-import { Graders, packages, type PackageName } from '../../packages/grading.ts';
+import { Graders, isLoopbackAnvil, packages, type PackageName } from '../../packages/grading.ts';
 import { approvalData, assertOperation, assertSeparation, governanceEvents, guardedAccountAbi, operation, requestOpening } from '../../packages/governance.ts';
 import { IdentityError, type IdentityProvider } from '../../packages/identity.ts';
 import { calldataDigest, domain, entryTypes, escrowAbi, lower, openingData, same, serialize, sha, tokenAbi } from '../../packages/protocol.ts';
@@ -35,6 +35,8 @@ export function buildApp(settings: AppSettings) {
   const { db, indexer, blobs, graders, identity, origin, reviewer, attestor, issueLocalPermit } = settings;
   const { client, cfg } = indexer;
   const { chainId, factory, treasury, token } = cfg;
+  const isolatedSubmission = chainId === 31337 && isLoopbackAnvil(client.transport.url) &&
+    graders.isolatedLocal && Boolean(issueLocalPermit);
   const app = Fastify({ bodyLimit: 128 * 1024, trustProxy: false });
   const auth = new Auth(db, identity, origin);
   const authenticated = (request: FastifyRequest) => auth.binding(request.headers.authorization);
@@ -84,7 +86,7 @@ export function buildApp(settings: AppSettings) {
 
   app.get('/v1/config', () => ({
     chainId, factory, token, treasury, confirmations: cfg.confirmations, governance: cfg.mode,
-    submissionMode: chainId === 31337 && issueLocalPermit ? 'trusted-local-controls' : 'disabled-awaiting-isolation',
+    submissionMode: isolatedSubmission ? 'isolated-local' : 'disabled-awaiting-isolation',
     indexer: indexer.status() ?? null,
   }));
   app.get('/v1/island', () => ({
@@ -281,14 +283,15 @@ export function buildApp(settings: AppSettings) {
   app.post('/v1/bounties/:escrow/artifacts', async request => {
     const binding = authenticated(request);
     const row = bounty(scope.parse(request.params).escrow);
-    if (chainId !== 31337 || !issueLocalPermit) throw new RequestFault(409, 'arbitrary-submissions-disabled');
+    if (!isolatedSubmission) throw new RequestFault(409, 'isolated-submissions-disabled');
     const { bytes } = z.object({ bytes: z.string().max(87_384).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict().parse(request.body);
     const binary = Buffer.from(bytes, 'base64');
     if (binary.toString('base64') !== bytes || binary.length > 65_536) throw new RequestFault(400, 'invalid-source-bytes');
+    try { new TextDecoder('utf-8', { fatal: true }).decode(binary); }
+    catch { throw new RequestFault(400, 'invalid-source-bytes'); }
     const saved = draft(row.draft_id);
-    const hash = sha(binary);
-    if (!await graders.approvedSource(saved.package_name, hash)) throw new RequestFault(422, 'trusted-control-source-required');
-    await blobs.put(binary);
+    await graders.metadata(saved.package_name);
+    const hash = await blobs.put(binary);
     transaction(db, () => {
       db.prepare('INSERT OR IGNORE INTO artifacts VALUES(?,?,?)').run(hash, binary.length, now());
       db.prepare('INSERT OR IGNORE INTO artifact_grants VALUES(?,?,?,?)').run(hash, binding.identity_hash, chainId, row.escrow);
@@ -308,10 +311,11 @@ export function buildApp(settings: AppSettings) {
   app.post('/v1/bounties/:escrow/entry-permit', async request => {
     const binding = authenticated(request);
     const row = bounty(scope.parse(request.params).escrow);
-    if (chainId !== 31337 || !issueLocalPermit || !attestor) throw new RequestFault(409, 'arbitrary-submissions-disabled');
+    if (!isolatedSubmission || !issueLocalPermit || !attestor) throw new RequestFault(409, 'isolated-submissions-disabled');
     const { sourceHash } = z.object({ sourceHash: hex32 }).strict().parse(request.body);
     if (!db.prepare('SELECT 1 FROM artifact_grants WHERE hash=? AND identity_hash=? AND chain_id=? AND escrow=?')
         .get(sourceHash, binding.identity_hash, chainId, row.escrow)) throw new RequestFault(404, 'artifact-not-found');
+    await blobs.get(sourceHash);
     const current = await identity.find(binding.name);
     if (!current || !same(current.wallet, binding.wallet) || current.chainId !== binding.chain_id) {
       throw new RequestFault(409, 'identity-changed');

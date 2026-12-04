@@ -80,6 +80,10 @@ export async function registeredSource(file, expected, maxBytes) {
   const bytes = await readFile(file).catch(error => {
     throw new InfrastructureError('Registered source unavailable: ' + error.code);
   });
+  return sourceBytes(bytes, expected, maxBytes);
+}
+
+function sourceBytes(bytes, expected, maxBytes) {
   if (sha256(bytes) !== expected) throw new InfrastructureError('Registered source digest mismatch');
   if (bytes.length > maxBytes) return { bytes, reason: 'Source exceeds the registered byte limit' };
   try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
@@ -103,17 +107,33 @@ async function orderedMap(items, concurrency, run) {
 }
 
 export async function grade(pack, registrationFile, run, concurrency = 6) {
-  const { config, manifest, publicCases, finalCases } = pack;
   const snapshot = await json(registrationFile).catch(error => {
     throw new InfrastructureError('Registration snapshot unavailable: ' + error.message);
   });
+  return gradeSnapshot(pack, snapshot, (entry, maxBytes) =>
+    registeredSource(new URL(entry.source, registrationFile), entry.registeredSha256, maxBytes), run, concurrency);
+}
+
+export async function gradeUploaded(pack, snapshot, run, concurrency = 6) {
+  return gradeSnapshot(pack, snapshot, (entry, maxBytes) => {
+    if (entry.source !== 'solution.mjs' || typeof entry.sourceBase64 !== 'string') {
+      throw new InfrastructureError('Registered upload is missing its source bytes');
+    }
+    const bytes = Buffer.from(entry.sourceBase64, 'base64');
+    if (bytes.toString('base64') !== entry.sourceBase64) throw new InfrastructureError('Registered upload encoding is invalid');
+    return sourceBytes(bytes, entry.registeredSha256, maxBytes);
+  }, run, concurrency);
+}
+
+async function gradeSnapshot(pack, snapshot, readSource, run, concurrency) {
+  const { config, manifest, publicCases, finalCases } = pack;
   const ranked = [];
   const disqualified = [];
   const entries = latest(snapshot);
 
   // Resolve every selected artifact before evaluating any entrant.
   const sources = await Promise.all(entries.map(entry =>
-    registeredSource(new URL(entry.source, registrationFile), entry.registeredSha256, manifest.limits.sourceBytes)));
+    readSource(entry, manifest.limits.sourceBytes)));
   for (const [i, entry] of entries.entries()) {
     const { bytes, reason } = sources[i];
     const encoded = bytes.toString('base64');

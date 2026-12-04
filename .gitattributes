@@ -4,3 +4,4 @@
 /graders/smallest-exact-token-converter/controls/reference-bom/solution.mjs whitespace=cr-at-eol
 
 *.sh text eol=lf
+/tests/fixtures/g02/** -text

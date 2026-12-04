@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { containerRunner, delegatedScope, InfrastructureError, runtimeEvidence } from './container.mjs';
-import { grade, graderRoot, loadPackages, registeredSource, sha256 } from './grade.mjs';
+import { grade, gradeUploaded, graderRoot, loadPackages, registeredSource, sha256 } from './grade.mjs';
 
 const expectedHashes = {
   'A round': 'afa8c9dd66a0bb65bf674e1ccca0b85bf3254491576522dabfd633f85186c9de',
@@ -95,7 +95,7 @@ async function probes(pack, run, dir) {
 
 const summarize = report => {
   const row = item => ({
-    wallet: item.wallet, rank: item.rank, publicPassed: item.publicPassed, finalPassed: item.finalPassed,
+    wallet: item.wallet, sourceSha256: item.sourceSha256, rank: item.rank, publicPassed: item.publicPassed, finalPassed: item.finalPassed,
     sourceBytes: item.sourceBytes, reason: item.reason, position: item.position,
   });
   return {
@@ -104,7 +104,7 @@ const summarize = report => {
   };
 };
 
-async function cleanRunner(dir, limitsOnly) {
+async function cleanRunner(dir, limitsOnly, registeredFile) {
   const packages = await loadPackages(packRoot);
   const profile = packages[0].manifest;
   assert.deepEqual(packages[1].manifest.runtime, profile.runtime);
@@ -118,11 +118,20 @@ async function cleanRunner(dir, limitsOnly) {
     containers.add(result.detail.container);
     return result;
   };
-  const limits = await probes(packages[0], run, dir);
-  process.stderr.write('Resource and isolation probes passed in ' + basenameForLabel(dir) + '\n');
+  const packet = registeredFile ? await readFile(registeredFile) : null;
+  const limits = packet ? undefined : await probes(packages[0], run, dir);
+  if (limits) process.stderr.write('Resource and isolation probes passed in ' + basenameForLabel(dir) + '\n');
   const reports = {};
   const caseCounts = {};
-  if (!limitsOnly) {
+  if (packet) {
+    const snapshot = JSON.parse(packet);
+    const pack = packages.find(item => item.manifest.bounty === snapshot.package);
+    if (!pack) throw new InfrastructureError('Unapproved package in the registration snapshot');
+    const report = await gradeUploaded(pack, snapshot, run);
+    const tag = pack.manifest.round + ' registered';
+    reports[tag] = summarize(report);
+    caseCounts[tag] = containers.size;
+  } else if (!limitsOnly) {
     for (const pack of packages) {
       for (const scenario of ['round', 'no-winner']) {
         const tag = pack.manifest.round + ' ' + scenario;
@@ -137,6 +146,7 @@ async function cleanRunner(dir, limitsOnly) {
   }
   await writeFile(join(dir, 'runner.json'), json({
     runner: basenameForLabel(dir), runtime, limits, reports, caseCounts, uniqueContainers: containers.size,
+    requestSha256: packet ? sha256(packet) : undefined,
     manifests: packages.map(pack => ({
       round: pack.manifest.round, manifestSha256: pack.digest, suiteCommitment: pack.manifest.finalSuite.commitmentSha256,
     })),
@@ -148,22 +158,23 @@ function basenameForLabel(path) {
 }
 
 async function main() {
-  const [action, path, mode] = process.argv.slice(2);
-  if (action === '--runner' && path) return cleanRunner(path, mode === '--limits-only');
-  assert.ok(action === '--compare' && path && ['limits','replay'].includes(mode),
+  const [action, path, mode, input] = process.argv.slice(2);
+  if (action === '--runner' && path) return cleanRunner(path, mode === '--limits-only', mode === '--registered' ? input : undefined);
+  assert.ok(action === '--compare' && path && ['limits', 'replay', 'registered'].includes(mode),
     'Run the Linux preflight through g02/linux-replay.sh.');
   const limitsOnly = mode === 'limits';
   const evidenceDir = resolve(path);
   const snapshots = await Promise.all((limitsOnly ? ['runner-a'] : ['runner-a', 'runner-b'])
     .map(async name => JSON.parse(await readFile(join(evidenceDir, name, 'runner.json'), 'utf8'))));
   if (!limitsOnly) {
+    assert.equal(snapshots[0].requestSha256, snapshots[1].requestSha256);
     assert.deepEqual(snapshots[0].reports, snapshots[1].reports);
     assert.deepEqual(snapshots[0].caseCounts, snapshots[1].caseCounts);
     assert.deepEqual(snapshots[0].manifests, snapshots[1].manifests);
     assert.deepEqual(snapshots[0].runtime, snapshots[1].runtime);
   }
   const summary = {
-    status: limitsOnly ? 'LIMITS_ONLY' : 'PASS_LOCAL',
+    status: limitsOnly ? 'LIMITS_ONLY' : 'PASS_LOCAL', mode, requestSha256: snapshots[0].requestSha256,
     evidenceDir,
     runtime: snapshots[0].runtime,
     manifests: snapshots[0].manifests,

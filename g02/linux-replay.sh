@@ -13,8 +13,19 @@ evidence="$root/.local/g02-evidence"
 "${as_user[@]}" mkdir -p "$evidence"
 
 mode=replay
-if [[ ${1:-} == --limits-only ]]; then mode=limits; fi
-[[ $# == 0 || ( $# == 1 && $mode == limits ) ]] || exit 2
+grader_root="$root/.local"
+request=
+case "${1:-}" in
+  '') [[ $# == 0 ]] || exit 2 ;;
+  --limits-only) [[ $# == 1 ]] || exit 2; mode=limits ;;
+  --registered)
+    [[ $# == 3 ]] || exit 2
+    mode=registered
+    request=$2
+    grader_root=$3
+    ;;
+  *) exit 2 ;;
+esac
 result=$("${as_user[@]}" mktemp -d "$evidence/$mode-XXXXXX")
 cgroup=
 cleanup() {
@@ -38,12 +49,13 @@ run_one() {
     cd "$runner"
     args=(--runner "$runner")
     if [[ $mode == limits ]]; then args+=(--limits-only); fi
+    if [[ $mode == registered ]]; then args+=(--registered "$request"); fi
     exec "${as_user[@]}" env -i PATH=/usr/bin:/bin G02_SCOPE="$scope" G02_RUNTIME_ROOT="$runtime" \
-      G02_GRADER_ROOT="$root/.local" G02_HOST_CANARY=synthetic "$node" "$root/g02/replay.mjs" "${args[@]}"
+      G02_GRADER_ROOT="$grader_root" G02_HOST_CANARY=synthetic "$node" "$root/g02/replay.mjs" "${args[@]}"
   )
   cleanup
   cgroup=
 }
 run_one runner-a
-if [[ $mode == replay ]]; then run_one runner-b; fi
+if [[ $mode != limits ]]; then run_one runner-b; fi
 "${as_user[@]}" "$node" "$root/g02/replay.mjs" --compare "$result" "$mode"

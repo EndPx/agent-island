@@ -43,4 +43,6 @@ The expected Node binary SHA-256 is `41a74efb34cbde5c7632cdac0cf8bd1a14d0b8d73dc
 - The preflight tests a 65,536-byte source and rejects 65,537. It accepts exactly 524,288 output bytes and rejects 524,289. Busy CPU, idle timeout, and OOM are case failures. Missing or modified artifacts, missing pinned runtime, setup failures and replay divergence block review.
 - Each clean runner has its own process, directory, and delegated cgroup on the same WSL host. Case sandboxes are fresh on every execution. The output contains only positions, ranking metrics, hashes, and probe evidence.
 
-G02 evidence is a local gate. The running backend still requires an explicit isolated-executor integration and a separate public readiness decision before it accepts external submissions or authorizes a Sepolia opening.
+## Backend replay
+
+The Windows API can enable authenticated uploads on loopback Anvil with `LOCAL_G02=1` and a disposable local attestor. The operator verdict command sends the latest canonical revisions and their checked raw uploads to `linux-replay.sh --registered` through the WSL bridge. Each runner verifies the same request digest and produces a canonical report independently. The backend publishes a leaderboard and produces evaluator signing data only after both reports match. The temporary registration snapshot stays under the ignored `.local/g02-requests` directory and is removed when the grading invocation finishes. Local run summaries stay under `.local/g02-evidence`. Public submissions and the Sepolia reviewer path remain disabled.

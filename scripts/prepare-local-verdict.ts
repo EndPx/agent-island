@@ -1,8 +1,8 @@
 import { createPublicClient, encodeFunctionData, getAddress, hashTypedData, http, recoverTypedDataAddress, type Address, type Hex } from 'viem';
 import { foundry } from 'viem/chains';
 import { Indexer } from '../apps/api/indexer.ts';
-import { trustedReport } from '../apps/api/results.ts';
-import { openDatabase } from '../apps/api/storage.ts';
+import { isolatedReport } from '../apps/api/results.ts';
+import { Blobs, openDatabase } from '../apps/api/storage.ts';
 import { Graders } from '../packages/grading.ts';
 import { domain, escrowAbi, same, serialize, verdictTypes } from '../packages/protocol.ts';
 
@@ -21,7 +21,8 @@ try {
     { factory: Address; token: Address; treasury: Address } | undefined;
   if (!mount) throw new Error('Index the funded round first');
   const indexer = new Indexer(db, client, { ...mount, chainId, fromBlock: 0n, mode: 'governed', confirmations: 2 });
-  const report = await trustedReport(db, indexer, new Graders(process.env.GRADER_ROOT), escrow);
+    const blobs = new Blobs(process.env.BLOB_PATH ?? '.agent-island-data/blobs');
+  const report = await isolatedReport(db, indexer, new Graders(process.env.GRADER_ROOT, true), blobs, escrow);
   if (!report.verdict) {
     console.log(serialize({ ...report.summary, verdict: null }));
   } else {
