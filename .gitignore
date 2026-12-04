@@ -1,0 +1,7 @@
+# Evaluator material stays in the local workspace.
+/graders/*/evaluator/
+
+# Existing planning and preview artifacts stay in the local workspace.
+/prebuild/
+/AGENT_HANDOFF.md
+/PIXEL_BOUNTY_ISLAND_*.md

@@ -1,0 +1,3 @@
+# These files are hashed as stored, including the published rulebook.
+/AGENT_ISLAND_LAUNCH_BOUNTIES.md -text
+/graders/** -text
