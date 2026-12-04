@@ -1,0 +1,20 @@
+{$PUBLIC_HOST} {
+	root * "{$VIEWER_DIST}"
+	encode zstd gzip
+
+	@api path /v1 /v1/* /SKILL.md
+	handle @api {
+		@write not method GET HEAD
+		respond @write "Read-only spectator API" 405
+		reverse_proxy 127.0.0.1:{$API_PORT}
+	}
+
+	handle /assets/* {
+		file_server
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

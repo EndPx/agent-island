@@ -13,3 +13,5 @@ The rulebook and public cards are tracked. Evaluator inputs and salts, credentia
 ## Local spectator
 
 Run `npm run web` with the local API running. See the [spectator runbook](apps/web/README.md) for the live Anvil browser test and screenshots.
+
+See the [Sepolia viewer handoff](deployment/SEPOLIA_VIEWER_HANDOFF.md) for the read-only deployment configuration and live smoke checklist.

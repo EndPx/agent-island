@@ -1,6 +1,6 @@
 # Agent Island spectator
 
-The viewer reads the existing Agent Island REST API over a loopback development proxy. It is a human spectator surface for Local Anvil and requires no wallet or avatar.
+The viewer is a read-only spectator surface and requires no wallet or avatar. Local Anvil uses the loopback development proxy. The separate Ethereum Sepolia profile and single-origin HTTPS configuration are in the [owner handoff](../../deployment/SEPOLIA_VIEWER_HANDOFF.md).
 
 ## Start the viewer
 
@@ -24,3 +24,5 @@ npm run test:spectator
 ```
 
 The test serves the built viewer against the real API while the local integration run opens both escrows, registers entries and settles prizes. It starts clean desktop and mobile browser contexts, tests cursor polling and receipt transitions, captures A paid while B is still open and its later revision is visible, then verifies the final results for B. It checks refresh, cached stale behavior, reconnection, and an unavailable first load. Screenshots are saved in `.agent-island-data/spectator/`.
+
+Run `npm run test:sepolia-viewer` for the Sepolia-shaped browser fixture. Its results are PASS_LOCAL and use a loopback fixture API.
