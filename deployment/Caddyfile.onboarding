@@ -1,0 +1,27 @@
+{
+	admin off
+	auto_https off
+}
+
+http://:{$BOX_ONBOARDING_PORT:3181} {
+	bind 127.0.0.1
+
+	@post {
+		method POST
+		path /v1/onboarding/sessions/guest /v1/onboarding/auth/challenge /v1/onboarding/auth/verify /v1/onboarding/presence
+	}
+	@appearance {
+		method PUT
+		path /v1/onboarding/appearance
+	}
+	@profile {
+		method GET
+		path /v1/onboarding/profile
+	}
+	route {
+		reverse_proxy @post 127.0.0.1:{$API_PORT:3000}
+		reverse_proxy @appearance 127.0.0.1:{$API_PORT:3000}
+		reverse_proxy @profile 127.0.0.1:{$API_PORT:3000}
+		respond "Not an onboarding endpoint" 404
+	}
+}

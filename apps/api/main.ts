@@ -22,12 +22,20 @@ const settings = z.object({
   INDEXER_MODE: z.enum(['governed', 'anvil-fixture']).default('governed'),
   LOCAL_G02: z.literal('1').optional(), SEPOLIA_SUBMISSIONS: z.literal('1').optional(),
   G02_HOST_PREFLIGHT: z.string().optional(), SEPOLIA_ESCROW: envAddress.optional(),
+  ONBOARDING_WALLET: envAddress.optional(),
+  ONBOARDING_INVITE_HASH: z.string().regex(/^0x[0-9a-f]{64}$/).transform(value => value as Hex).optional(),
   SEPOLIA_ATTESTOR_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value as Hex).optional(),
   LOCAL_ATTESTOR_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value as Hex).optional(),
 }).parse(process.env);
 const chain = settings.CHAIN_ID === '31337' ? foundry : sepolia;
 const localKey = settings.LOCAL_ATTESTOR_KEY;
 const sepoliaSubmissions = settings.SEPOLIA_SUBMISSIONS === '1';
+const onboarding = settings.ONBOARDING_WALLET && settings.ONBOARDING_INVITE_HASH ?
+  { wallet: settings.ONBOARDING_WALLET, inviteHash: settings.ONBOARDING_INVITE_HASH } : undefined;
+if (Boolean(settings.ONBOARDING_WALLET) !== Boolean(settings.ONBOARDING_INVITE_HASH) ||
+    (onboarding && (chain.id !== 11155111 || sepoliaSubmissions))) {
+  throw new Error('Onboarding requires both tester settings and Sepolia submissions disabled');
+}
 if ((localKey || settings.LOCAL_G02) && (chain.id !== 31337 || !isLoopbackAnvil(settings.RPC_URL))) {
   throw new Error('A local attestor is permitted only on loopback Anvil');
 }
@@ -79,6 +87,7 @@ const indexer = new Indexer(db, client, { chainId: chain.id, fromBlock: settings
   factory, treasury, token, confirmations: 2, mode: settings.INDEXER_MODE, reviewer: settings.REVIEWER, broadcaster: settings.BROADCASTER });
 const app = buildApp({ db, indexer, blobs: new Blobs(settings.BLOB_PATH), graders: new Graders(settings.GRADER_ROOT, settings.LOCAL_G02 === '1'),
   identity, origin, treasuryRequester: settings.PROPOSER, evaluator: settings.EVALUATOR, reviewer: settings.REVIEWER, attestor: localAttestor?.address ?? settings.ATTESTOR,
+  onboarding,
   sepoliaEscrow: sepoliaSubmissions ? settings.SEPOLIA_ESCROW : undefined,
   issueLocalPermit: localAttestor ? (escrow, permit) => localAttestor.signTypedData({
     domain: domain(chain.id, escrow), types: entryTypes, primaryType: 'EntryPermit', message: permit,

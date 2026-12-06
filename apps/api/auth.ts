@@ -23,25 +23,30 @@ export type Binding = {
 
 export class Auth {
   private readonly db: DatabaseSync;
+  private readonly audience: 'market' | 'onboarding';
+  private readonly approvedWallet?: Address;
   readonly provider: IdentityProvider;
   readonly origin: URL;
-  constructor(db: DatabaseSync, provider: IdentityProvider, origin: URL) {
+  constructor(db: DatabaseSync, provider: IdentityProvider, origin: URL,
+    audience: 'market' | 'onboarding' = 'market', approvedWallet?: Address) {
     this.db = db;
     this.provider = provider;
     this.origin = origin;
+    this.audience = audience;
+    this.approvedWallet = approvedWallet;
   }
 
   guest() {
     const token = randomBytes(32).toString('base64url');
-    this.db.prepare('INSERT INTO sessions(id,token_hash,expires_at) VALUES(?,?,?)')
-      .run(randomUUID(), sha(token), now() + 3600);
+    this.db.prepare('INSERT INTO sessions(id,token_hash,expires_at,audience) VALUES(?,?,?,?)')
+      .run(randomUUID(), sha(token), now() + 3600, this.audience);
     return { token, role: 'guest', expiresIn: 3600 };
   }
 
   private session(header: string | undefined) {
     const bearer = /^Bearer ([a-zA-Z0-9_-]{43})$/.exec(header ?? '');
-    const session = bearer && this.db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?')
-      .get(sha(bearer[1]), now()) as { id: string; identity_hash: Hex | null } | undefined;
+    const session = bearer && this.db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>? AND audience=?')
+      .get(sha(bearer[1]), now(), this.audience) as { id: string; identity_hash: Hex | null } | undefined;
     if (!session) throw new RequestFault(401, 'session-required');
     return session;
   }
@@ -51,11 +56,17 @@ export class Auth {
     const result = this.db.prepare('SELECT * FROM ens_snapshots WHERE identity_hash=? AND expires_at>?')
       .get(session.identity_hash, now()) as Binding | undefined;
     if (!result) throw new RequestFault(403, 'verified-agent-required');
+    this.requireApprovedWallet(result.wallet);
     return result;
+  }
+
+  private requireApprovedWallet(wallet: Address) {
+    if (this.approvedWallet && !same(this.approvedWallet, wallet)) throw new RequestFault(403, 'tester-wallet-not-approved');
   }
 
   challenge(header: string | undefined, name: string, address: Address) {
     const session = this.session(header);
+    this.requireApprovedWallet(address);
     if (session.identity_hash) throw new RequestFault(409, 'session-already-verified');
     const timestamp = now();
     const recent = this.db.prepare('SELECT count(*) n FROM challenges WHERE session_id=? AND expires_at>?').get(session.id, timestamp);
@@ -80,6 +91,7 @@ export class Auth {
     try { signer = await recoverMessageAddress({ message: challenge.message, signature }); }
     catch { throw new RequestFault(401, 'invalid-signature'); }
     if (!same(signer, challenge.wallet)) throw new RequestFault(401, 'signer-mismatch');
+    this.requireApprovedWallet(signer);
     const resolved = await this.provider.find(challenge.name);
     if (!resolved || resolved.chainId !== this.provider.chainId || !same(resolved.wallet, signer)) {
       throw new RequestFault(403, 'forward-resolution-mismatch');

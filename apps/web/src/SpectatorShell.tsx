@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { IslandScene, type ObservedAgent } from './IslandScene.tsx';
+import { IslandScene } from './IslandScene.tsx';
+import type { Outfit, Visitor } from '../../../packages/wardrobe.ts';
 import type { SceneName } from './island-map.ts';
 
 export type IslandPanel = { id: string; title: string; shortcut?: string; content: ReactNode; ready?: boolean };
+const slots: Record<keyof Outfit, string> = { body: 'Body', outfit: 'Outfit', hat: 'Hat', accessory: 'Accessory', accent: 'Accent' };
 
 export function SpectatorShell({ scene, locationName, network, signal, preview, agents, panels, notice, reward }: {
   scene: SceneName;
@@ -10,7 +12,7 @@ export function SpectatorShell({ scene, locationName, network, signal, preview, 
   network: string;
   signal: string;
   preview: boolean;
-  agents: ObservedAgent[];
+  agents: Visitor[];
   panels: IslandPanel[];
   notice?: ReactNode;
   reward?: ReactNode;
@@ -22,14 +24,21 @@ export function SpectatorShell({ scene, locationName, network, signal, preview, 
   const panelBody = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const previousPanel = useRef('');
-  const inspected = agents.find(agent => fragment === 'agent-' + agent.wallet.toLowerCase());
+  const activeVisitors = agents.filter(agent => agent.expiresAt > Date.now() / 1000);
+  const inspected = activeVisitors.find(agent => fragment === 'agent-' + agent.wallet.toLowerCase());
   const panelId = fragment.startsWith('revision-') ? 'revisions' : fragment;
   const panel = inspected ? {
-    id: fragment, title: inspected.name ?? 'Registered agent',
+    id: fragment, title: inspected.name,
     content: <div className="agent-observation">
-      <p className="mono break">{inspected.wallet}</p>
-      <p>{inspected.observed}. Appearance unpublished.</p>
-      {inspected.href && <a href={inspected.href}>View registered revision</a>}
+      <p className="tag">{inspected.source === 'local-fixture' ? 'Preview identity' : 'ENS verified at block ' + inspected.observedBlock}</p>
+      <dl className="facts">
+        <dt>Wallet</dt><dd className="mono break">{inspected.wallet}</dd>
+        {(Object.keys(slots) as (keyof Outfit)[]).map(slot =>
+          <div key={slot}><dt>{slots[slot]}</dt><dd>{inspected.appearance[slot]}</dd></div>)}
+        <dt>Last seen at the {scene === 'main' ? 'arrival dock' : 'bounty dock'}</dt>
+        <dd><time dateTime={new Date(inspected.seenAt * 1000).toISOString()}>{new Date(inspected.seenAt * 1000).toLocaleString('en-GB')}</time></dd>
+        <dt>Presence event</dt><dd className="mono break">{inspected.eventId}</dd>
+      </dl>
     </div>,
   } : panels.find(item => item.id === panelId);
   const activeId = panel?.id;
@@ -95,6 +104,11 @@ export function SpectatorShell({ scene, locationName, network, signal, preview, 
       </div>
       <div className="hud-network">
         {scene === 'bounty' && <a href="/island" className="hud-return">← Main Island</a>}
+        {!preview && activeVisitors.length > 0 && <button className="hud-return dock-jump" onClick={() => {
+          const marker = viewport.current?.querySelector<HTMLButtonElement>('.agent-marker');
+          marker?.scrollIntoView({ block: 'center', inline: 'center' });
+          marker?.focus({ preventScroll: true });
+        }}>Visitors at dock</button>}
         <span className={'network network-' + signal.toLowerCase()}><i aria-hidden="true" />{network} <span>{signal}</span></span>
       </div>
     </header>
@@ -107,7 +121,7 @@ export function SpectatorShell({ scene, locationName, network, signal, preview, 
       {reward && <div className="hud-reward">{reward}</div>}
     </div>
     {notice && !activeId && <div className="hud-notice">{notice}</div>}
-    <IslandScene scene={scene} agents={agents} preview={preview}
+    <IslandScene scene={scene} agents={activeVisitors} preview={preview}
       onInspect={(agent, source) => navigate('agent-' + agent.wallet.toLowerCase(), source)} />
     <dialog ref={dialog} className="landmark-panel" aria-labelledby="landmark-title"
       onCancel={event => { event.preventDefault(); closePanel(); }}

@@ -1,4 +1,6 @@
 import { paintLandmark, type LandmarkKind } from './landmark-art.ts';
+import type { Outfit } from '../../../packages/wardrobe.ts';
+export { catalog, type Outfit } from '../../../packages/wardrobe.ts';
 
 export type Point = readonly [number, number];
 export type Direction = 'up' | 'down' | 'left' | 'right';
@@ -10,14 +12,6 @@ export const tile = 16;
 export const width = columns * tile;
 export const height = rows * tile;
 export const dock: Point = [4, 14];
-export const catalog = {
-  body: ['male', 'female', 'robot'],
-  outfit: ['coastal-hoodie', 'dock-jacket', 'field-overalls', 'rain-shell'],
-  hat: ['none', 'dock-cap', 'knit-beanie', 'scout-visor'],
-  accessory: ['none', 'canvas-satchel', 'sea-scarf', 'terminal-charm'],
-  accent: ['lagoon', 'sunset', 'sand', 'lavender'],
-} as const;
-export type Outfit = { [Slot in keyof typeof catalog]: typeof catalog[Slot][number] };
 export const defaultOutfit: Outfit = { body: 'robot', outfit: 'coastal-hoodie', hat: 'none', accessory: 'none', accent: 'lagoon' };
 
 export const scenes = {
@@ -109,6 +103,12 @@ export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer:
       } else if (type === 'shore') {
         rect('#d8b77c', px, py, tile, tile);
         rect('#e5c999', px + seed % 12, py + 3, 3, 2);
+        rect('#c9a46e', px + (seed + 5) % 13, py + 10, 2, 1);
+        rect('#efcf99', px + 4, py + 12, 2, .5);
+        if (ground([x, y + 1]) === 'sea') {
+          rect('#bd9a68', px, py + 13, tile, 3);
+          rect('#ead4a2', px + seed % 6, py + 14, 8, .5);
+        }
       } else if (type === 'dock') {
         rect('#9d714b', px, py, tile, tile);
         for (let line = 1; line < tile; line += 4) {
@@ -123,6 +123,7 @@ export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer:
             const shade = (seed + line + n) % 5;
             rect(shade === 1 ? '#c4bba5' : shade === 2 ? '#aca896' : '#b8b19d',
               px + offset, py + line, Math.min(5, tile - offset), 3);
+            if (shade === 1) rect('#d2c8b0', px + offset, py + line, Math.min(4, tile - offset), .5);
           }
         }
       }
@@ -134,6 +135,15 @@ export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer:
       const [x, y] = item.at.map(value => value * tile);
       const [w, h] = item.size.map(value => value * tile);
       paintLandmark((color, px, py, pw, ph) => rect(color, x + px, y + py, pw, ph), item.kind, w, h);
+    }
+    // Light posts sit at the north and south edges of the plazas.
+    for (const [col, row] of [[8,5.65], [16,5.65], [8,12.25], [20,12.25]]) {
+      const x = col * tile, y = row * tile;
+      rect('#596555', x - 2, y, 8, 2);
+      rect('#253d44', x, y - 8, 2, 9);
+      rect('#253d44', x - 2, y - 12, 6, 5);
+      rect('#e9be6b', x - 1, y - 11, 4, 3);
+      rect('#fcdf99', x, y - 10.5, 2, 2);
     }
   } else {
     for (const [x, y] of treeTiles) {
@@ -154,27 +164,56 @@ export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer:
 
 const accents = { lagoon: '#69c6a6', sunset: '#e98768', sand: '#e7bd72', lavender: '#a79bcf' };
 const coats = { 'coastal-hoodie': '#257f78', 'dock-jacket': '#526e91', 'field-overalls': '#67794e', 'rain-shell': '#c48a42' };
+const hats = {
+  'dock-cap': [[-5, -17, 11, 3], [-3, -19, 8, 3]],
+  'knit-beanie': [[-5, -18, 11, 3], [-3, -21, 7, 3], [-1, -22, 4, 1]],
+  'scout-visor': [[-6, -17, 13, 2], [-4, -18, 9, 1]],
+} as const;
 
 export function paintAgent(c: CanvasRenderingContext2D, pixel: Point, direction: Direction, outfit: Outfit, frame: number, prop?: 'laptop' | 'file') {
   const [x,y] = pixel;
-  const rect = (color: string, a: number, b: number, w: number, h: number) => { c.fillStyle = color; c.fillRect(Math.round(x + a), Math.round(y + b), w, h); };
+  const rect = (color: string, a: number, b: number, w: number, h: number) => {
+    c.fillStyle = color;
+    c.fillRect(Math.round((x + a) * 2) / 2, Math.round((y + b) * 2) / 2, w, h);
+  };
   const ink = '#173442';
   const robot = outfit.body === 'robot';
+  const female = outfit.body === 'female';
   const skin = robot ? '#b9e5c7' : '#e3ae88';
-  rect('#566e63', -8, -1, 16, 2);
-  rect(ink, -5, -17, 11, 14);
-  rect(coats[outfit.outfit], -4, -10, 9, 7);
-  rect(accents[outfit.accent], -4, -10, 9, 2);
-  rect(skin, -4, -16, 9, 6);
-  if (robot) rect(outfit.hat === 'none' ? '#7db49c' : accents[outfit.accent], 0, -20, 2, 3);
-  if (direction === 'up') rect(robot ? '#5b8c81' : '#684e3e', -4, -16, 9, 4);
+  const accent = accents[outfit.accent];
+  rect('#465e53', -7, -1, 14, 2);
+  rect(ink, female ? -5 : -6, -11, female ? 10 : 12, 9);
+  rect(coats[outfit.outfit], female ? -4 : -5, -10, female ? 8 : 10, 6);
+  if (outfit.outfit === 'field-overalls') {
+    rect(accent, -3, -10, 1, 4);
+    rect(accent, 2, -10, 1, 4);
+    rect('#e6b77e', -2, -6.5, 4, 1);
+  } else {
+    rect(accent, -3, -10, 6, 1.5);
+    rect(outfit.outfit === 'rain-shell' ? '#f1c87f' : '#caceb0', -.5, -8, .5, 4);
+  }
+  rect(ink, robot ? -6 : -5, -18, robot ? 12 : 10, 8);
+  rect(skin, robot ? -5 : -4, -16.5, robot ? 10 : 8, 5.5);
+  if (robot) {
+    rect(accent, -1, -21, 2, 3);
+    rect('#77aa94', -5, -12, 10, 1.5);
+    rect('#e5faf0', -4, -16, 7, .5);
+  } else {
+    rect('#674c3c', -4, -17.5, 8, 2);
+    if (female) rect('#674c3c', direction === 'left' ? 3.5 : -5, -16, 2, 7);
+  }
+  if (direction === 'up') rect(robot ? '#5b8c81' : '#684e3e', -4, -16, 8, 4);
   if (direction !== 'up') {
     if (direction !== 'right') rect(ink, direction === 'left' ? -4 : -2, -14, 2, 2);
     if (direction !== 'left') rect(ink, direction === 'right' ? 4 : 2, -14, 2, 2);
   }
-  if (outfit.hat !== 'none') rect(outfit.hat === 'scout-visor' ? '#e9c17d' : accents[outfit.accent], -6, -17, 13, 3);
-  if (outfit.accessory !== 'none') rect(outfit.accessory === 'sea-scarf' ? '#ead098' : '#b48457', 2, -9, 5, 3);
-  if (outfit.body === 'female' && !robot) rect('#614a41', direction === 'left' ? 4 : -5, -16, 2, 8);
+  if (outfit.hat !== 'none') {
+    for (const [a,b,w,h] of hats[outfit.hat]) rect(accent, a, b, w, h);
+    rect('#f2d8a4', -2, -17, 3, .5);
+  }
+  if (outfit.accessory === 'canvas-satchel') { rect('#794b34', 2, -9, 4, 4); rect('#d4a670', 3, -8, 3, 2); }
+  if (outfit.accessory === 'sea-scarf') { rect('#ead098', -4, -11, 8, 1.5); rect(accent, 2, -10, 2, 4); }
+  if (outfit.accessory === 'terminal-charm') { rect(ink, 3, -8, 3, 3); rect('#8ee4c1', 3.5, -7.5, 2, 1.5); }
   rect(ink, -4, -3 + frame % 2, 3, 3);
   rect(ink, 2, -3 + (frame + 1) % 2, 3, 3);
   if (prop === 'laptop') {

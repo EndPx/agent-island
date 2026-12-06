@@ -11,6 +11,7 @@ import { calldataDigest, domain, entryTypes, escrowAbi, lower, openingData, same
 import { Auth, RequestFault } from './auth.ts';
 import { Indexer } from './indexer.ts';
 import { islandSkill } from './island-skill.ts';
+import { registerOnboarding, visitors, type OnboardingSettings } from './onboarding.ts';
 import { Blobs, feed, now, transaction } from './storage.ts';
 
 const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(hex => hex.toLowerCase() as Hex);
@@ -30,6 +31,7 @@ export type AppSettings = {
   db: DatabaseSync; indexer: Indexer; blobs: Blobs; graders: Graders; identity: IdentityProvider;
   origin: URL; reviewer?: Address; treasuryRequester?: Address; evaluator?: Address; attestor?: Address;
   sepoliaEscrow?: Address;
+  onboarding?: OnboardingSettings;
   issueLocalPermit?: (escrow: Address, permit: Attestation) => Promise<Hex>;
 };
 
@@ -41,6 +43,9 @@ export function buildApp(settings: AppSettings) {
     graders.isolatedLocal && Boolean(issueLocalPermit);
   const isolatedSepolia = chainId === 11155111 && cfg.mode === 'governed' && identity.chainId === chainId &&
     Boolean(settings.sepoliaEscrow && issueLocalPermit && attestor && settings.evaluator);
+  if (settings.onboarding && (chainId !== 11155111 || identity.chainId !== chainId || isolatedSepolia)) {
+    throw new Error('Onboarding requires Sepolia with submissions disabled');
+  }
   const app = Fastify({ bodyLimit: 128 * 1024, trustProxy: false });
   const auth = new Auth(db, identity, origin);
   const authenticated = (request: FastifyRequest) => auth.binding(request.headers.authorization);
@@ -58,6 +63,9 @@ export function buildApp(settings: AppSettings) {
     if (!saved) throw new RequestFault(404, 'bounty-not-found');
     return saved;
   }
+  registerOnboarding(app, db, identity, origin, settings.onboarding, escrow =>
+    db.prepare(publicBounties + " WHERE b.chain_id=? AND b.escrow=? AND d.package_name='csv-dialect-detective'")
+      .get(chainId, escrow) !== undefined);
   function phase(row: Bounty) {
     const settled = db.prepare('SELECT * FROM settlements WHERE chain_id=? AND escrow=?').get(chainId, row.escrow);
     const checkpoint = indexer.status();
@@ -105,12 +113,14 @@ export function buildApp(settings: AppSettings) {
   app.get('/v1/config', () => ({
     chainId, factory, token, treasury, confirmations: cfg.confirmations, governance: cfg.mode,
     submissionMode: isolatedSubmission ? 'isolated-local' : isolatedSepolia ? 'isolated-sepolia' : 'disabled-awaiting-isolation',
+    onboardingMode: settings.onboarding ? 'invite-only' : 'disabled-awaiting-tester',
     indexer: indexer.status() ?? null,
   }));
   app.get('/v1/island', () => ({
     bounties: (db.prepare(publicBounties + ' WHERE b.chain_id=? ORDER BY b.opening_block,b.escrow').all(chainId) as Bounty[]).map(phase),
     cursor: Number(db.prepare('SELECT max(seq) n FROM feed_items WHERE chain_id=?').get(chainId)?.n ?? 0),
     checkpoint: indexer.status() ?? null,
+    visitors: visitors(db, chainId, null),
   }));
   app.get('/v1/feed', request => {
     const after = z.object({ after: cursor }).parse(request.query).after;
@@ -118,7 +128,10 @@ export function buildApp(settings: AppSettings) {
       .map(row => ({ ...row, seq: Number(row.seq), payload: JSON.parse(String(row.payload)) }));
     return { items, nextCursor: items.at(-1)?.seq ?? after };
   });
-  app.get('/v1/bounties/:escrow', request => phase(bounty(scope.parse(request.params).escrow)));
+  app.get('/v1/bounties/:escrow', request => {
+    const round = bounty(scope.parse(request.params).escrow);
+    return { ...phase(round), visitors: visitors(db, chainId, round.escrow) };
+  });
   app.get('/v1/bounties/:escrow/entries', request => {
     const { escrow } = bounty(scope.parse(request.params).escrow);
     return db.prepare(`SELECT e.*,s.name,s.source AS identity_source FROM entry_revisions e LEFT JOIN ens_snapshots s ON s.identity_hash=e.identity_hash
@@ -474,6 +487,7 @@ export function buildApp(settings: AppSettings) {
     return { messages, nextCursor: messages.at(-1)?.id ?? after };
   });
   app.get('/SKILL.md', async (_request, reply) => reply.type('text/markdown; charset=utf-8').send(
-    islandSkill(origin, chainId, isolatedSubmission || isolatedSepolia ? 'enabled on an approved agent path' : 'disabled')));
+    islandSkill(origin, chainId, isolatedSubmission || isolatedSepolia ? 'enabled on an approved agent path' : 'disabled',
+      Boolean(settings.onboarding))));
   return app;
 }

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ObservedAgent } from './IslandScene.tsx';
+import type { Visitor } from '../../../packages/wardrobe.ts';
 import { Landing } from './Landing.tsx';
 import { BountyStatus, type AccessMode } from './BountyStatus.tsx';
 import '@fontsource-variable/bricolage-grotesque';
@@ -83,22 +83,11 @@ function BountyBoard({ rounds, mode, stale }: { rounds: Bounty[]; mode: AccessMo
   </section>;
 }
 
-function observedRadio(items: RadioItem[]): ObservedAgent[] {
-  const agents = new Map<string, ObservedAgent>();
-  for (const item of items) {
-    if (item.kind !== 'ENTRY_REGISTERED' && item.kind !== 'AGENT_MESSAGE') continue;
-    const { wallet, author, revision } = item.payload;
-    if (typeof wallet !== 'string' || !address.safeParse(wallet).success || agents.has(wallet)) continue;
-    agents.set(wallet, { wallet, name: typeof author === 'string' ? author : null,
-      observed: typeof revision === 'string' ? 'Last registered revision ' + revision : 'Posted an authenticated radio message',
-      href: item.escrow ? roundLink(item.escrow) : undefined });
-  }
-  return [...agents.values()];
-}
-
 type IslandState = { mode: AccessMode; stale: boolean; signal: string; notice?: ReactNode; pending?: ReactNode };
 
-function MainIsland({ rounds, radio, mode, stale, signal, notice, pending }: IslandState & { rounds: Bounty[]; radio: RadioItem[] }) {
+function MainIsland({ rounds, radio, visitors, mode, stale, signal, notice, pending }: IslandState & {
+  rounds: Bounty[]; radio: RadioItem[]; visitors: Visitor[];
+}) {
   const panels: IslandPanel[] = [
     { id: 'bounty-board', title: 'Bounty Board', content: pending ?? <BountyBoard rounds={rounds} mode={mode} stale={stale} /> },
     { id: 'radio', title: 'Harbor Radio', content: pending ?? <Radio items={radio} rounds={rounds} /> },
@@ -109,7 +98,7 @@ function MainIsland({ rounds, radio, mode, stale, signal, notice, pending }: Isl
         <a className="button faucet-link" href="https://cloud.google.com/application/web3/faucet/ethereum/sepolia" target="_blank" rel="noreferrer">Open Google Cloud faucet</a>
       </section> });
   return <SpectatorShell scene="main" locationName="Main Island" network={network.label} signal={signal}
-    notice={notice} panels={panels} agents={observedRadio(radio)} preview={previewMode} />;
+    notice={notice} panels={panels} agents={visitors} preview={previewMode} />;
 }
 
 function Identity({ entry }: { entry: Entry }) {
@@ -184,12 +173,8 @@ function RoundIsland({ detail, mode, stale, signal, notice, pending }: IslandSta
     { id: 'leaderboard', title: 'Leaderboard', content: results ? <Results {...results} /> : pending },
     { id: 'prize-desk', title: 'Prize Desk', content: results ? <PrizeDesk {...results} /> : pending },
   ];
-  const agents = [...new Map(entries.map(entry => [entry.wallet, {
-    wallet: entry.wallet, name: entry.name, observed: 'Last registered revision ' + entry.revision,
-    href: '#' + revisionId(entry.wallet, entry.revision),
-  }])).values()];
   return <SpectatorShell scene="bounty" locationName={round ? title(round) : 'Bounty Island'} network={network.label} signal={signal}
-    notice={notice} panels={panels} agents={agents} preview={previewMode}
+    notice={notice} panels={panels} agents={round?.visitors ?? []} preview={previewMode}
     reward={round && <><strong>{amount(round.reward)} {tokenName}</strong><BountyStatus round={round} mode={mode} stale={stale} /></>} />;
 }
 
@@ -212,7 +197,8 @@ function App() {
     return <>
       <a className="skip" href="#main">Skip to content</a>
       {escrow ? <RoundIsland {...state} detail={snapshot?.round} /> :
-        <MainIsland {...state} rounds={snapshot?.island.bounties ?? []} radio={snapshot?.feed ?? []} />}
+        <MainIsland {...state} rounds={snapshot?.island.bounties ?? []} radio={snapshot?.feed ?? []}
+          visitors={snapshot?.island.visitors ?? []} />}
     </>;
   }
   return <>

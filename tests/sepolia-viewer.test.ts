@@ -101,10 +101,18 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   let networkResponse: unknown = { chainId, confirmations: 2, governance: 'governed', factory, token, treasury, submissionMode: 'disabled-awaiting-isolation' };
   let checkpointChain = chainId;
   let unconfirmedFixture = false;
+  let visitorEscrow: string | null | undefined;
+  const visitor = {
+    name: 'courier.example.eth', wallet, source: 'local-fixture',
+    eventId: '36c983e2-b377-4239-9fde-c52fb2b88df9', observedBlock: 3,
+    seenAt: timestamp, expiresAt: timestamp + 900,
+    appearance: { body: 'female', outfit: 'field-overalls', hat: 'knit-beanie', accessory: 'canvas-satchel', accent: 'sunset' },
+  };
+  const visitorsAt = (scope: string | null) => visitorEscrow === scope ? [{ ...visitor, escrow: scope }] : [];
   const api = Fastify();
   api.get('/v1/config', () => networkResponse);
   api.get('/v1/island', () => ({
-    bounties: [bounty], cursor: 0,
+    bounties: [bounty], cursor: 0, visitors: visitorsAt(null),
     checkpoint: { chain_id: checkpointChain, block_number: 2, head: 3, observed_at: timestamp, chain_time: timestamp },
   }));
   api.get('/v1/feed', () => ({ items: [], nextCursor: 0 }));
@@ -112,7 +120,7 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
     name: 'judge.example.eth', source: 'ensv2-sepolia', wallet, context: 'Fixture response',
     capabilities: [], observedBlock: 3,
   }));
-  api.get('/v1/bounties/' + escrow, () => bounty);
+  api.get('/v1/bounties/' + escrow, () => ({ ...bounty, visitors: visitorsAt(escrow) }));
   api.get('/v1/bounties/' + escrow + '/entries', () => [entry]);
   api.get('/v1/bounties/' + escrow + '/leaderboard', () => bounty.status === 'open' ? ({
     ...board, status: 'awaiting-report', report: null, reportHash: null,
@@ -278,4 +286,34 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   await previewPage.reload();
   assert.equal(await previewPage.getByLabel('outfit', { exact: true }).inputValue(), 'rain-shell');
   await previewPage.close();
+
+  const captures = resolve('.agent-island-data/onboarding-browser');
+  await mkdir(captures, { recursive: true });
+  const handset = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true,
+    hasTouch: true, reducedMotion: 'reduce' });
+  for (const [url, location, scope] of [
+    [origin + '/island', 'main', null], [origin + '/bounties/' + escrow, 'csv', escrow],
+  ] as const) {
+    visitorEscrow = scope;
+    for (const [view, device] of [[page, 'desktop'], [handset, 'mobile']] as const) {
+      await view.goto(url);
+      await view.getByRole('button', { name: 'Visitors at dock' }).click();
+      const marker = view.getByRole('button', { name: 'Inspect ' + visitor.name });
+      assert.equal(await marker.evaluate(el => el === document.activeElement), true);
+      await marker.getByText(visitor.name, { exact: true }).waitFor();
+      await view.screenshot({ path: resolve(captures, location + '-' + device + '.png') });
+      if (device === 'mobile') await marker.tap();
+      else await view.keyboard.press('Enter');
+      const panel = view.getByRole('dialog', { name: visitor.name });
+      await panel.getByText('Preview identity').waitFor();
+      await panel.getByText(visitor.appearance.hat).waitFor();
+      await panel.getByText(visitor.eventId).waitFor();
+      await view.screenshot({ path: resolve(captures, location + '-' + device + '-profile.png') });
+      await view.reload();
+      await panel.getByText(visitor.appearance.outfit).waitFor();
+      await closeLandmark(view);
+    }
+  }
+  await handset.close();
+  assert.deepEqual(outside, []);
 });

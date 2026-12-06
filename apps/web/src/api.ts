@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
+import { visitor } from '../../../packages/wardrobe.ts';
 import { assertChain, assertViewerNetwork, NetworkConfigurationError, type ViewerNetwork } from './network.ts';
 
 export const address = z.string().regex(/^0x[0-9a-f]{40}$/i);
@@ -24,10 +25,11 @@ export const bounty = z.object({
   package_name: z.string().nullable(),
   status: z.enum(['open', 'judging', 'refundable', 'paid', 'refunded', 'stale']),
   settlement: settlement.nullable(), settlementEvidence: z.enum(['confirmed', 'finalized']).nullable(),
+  visitors: z.array(visitor).default([]),
 }).refine(round => (round.status !== 'paid' && round.status !== 'refunded') ||
   (round.settlement?.kind === round.status && round.settlementEvidence !== null));
 
-const island = z.object({ bounties: z.array(bounty), cursor: tick, checkpoint: checkpoint.nullable() });
+const island = z.object({ bounties: z.array(bounty), cursor: tick, checkpoint: checkpoint.nullable(), visitors: z.array(visitor).default([]) });
 const feed = z.object({
   items: z.array(z.object({
     chain_id: tick, seq: tick, kind: z.string(), escrow: address.nullable(), created_at: tick,

@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Visitor } from '../../../packages/wardrobe.ts';
 import { catalog, columns, defaultOutfit, dock, facing, height, paintAgent, paintScene, routeTo, rows, scenes, tile, width,
   type Direction, type Outfit, type Point, type SceneName } from './island-map.ts';
 
-export type ObservedAgent = { wallet: string; name: string | null; observed: string; href?: string };
 type Pose = { position: Point; direction: Direction; label: string; frame: number; prop?: 'laptop' | 'file' };
+const raster = 2;
 
 const steps: { position: Point; label: string; prop?: Pose['prop'] }[] = [
   { position: dock, label: 'Arriving' },
@@ -24,8 +25,8 @@ function previewOutfit(): Outfit {
 }
 
 export function IslandScene({ scene, agents = [], preview = false, hero = false, onInspect }: {
-  scene: SceneName; agents?: ObservedAgent[]; preview?: boolean; hero?: boolean;
-  onInspect?: (agent: ObservedAgent, trigger: HTMLButtonElement) => void;
+  scene: SceneName; agents?: Visitor[]; preview?: boolean; hero?: boolean;
+  onInspect?: (agent: Visitor, trigger: HTMLButtonElement) => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
@@ -36,21 +37,25 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false,
   const previousPaint = useRef<Point>(dock);
   const [outfit, setOutfit] = useState(previewOutfit);
   const [pose, setPose] = useState<Pose>({ position: dock, direction: 'up', label: 'Arriving', frame: 0 });
-  const visible = agents.slice(0, 6);
-  const stagePosition = (index: number): Point => [8 + index * 2, 9 + index % 2];
+  const dockSlots: Point[] = [dock, [3, 13], [5, 13], [3, 14], [5, 14], [4, 13]];
+  const visible = agents.slice(0, dockSlots.length);
 
   useLayoutEffect(() => {
     const view = frame.current;
     if (hero || !view) return;
+    const stage = view.querySelector('.pixel-stage')!;
     const center = view.clientWidth < 660 ? (scene === 'main' ? 12.5 : 11.5) / columns : .5;
-    view.scrollTo(view.scrollWidth * center - view.clientWidth / 2, (view.scrollHeight - view.clientHeight) / 2);
+    view.scrollTo(stage.clientWidth * center - view.clientWidth / 2, (stage.clientHeight - view.clientHeight) / 2);
   }, [hero, scene]);
 
   useEffect(() => {
     const layers = [[terrain.current, 'terrain'], [props.current, 'props'], [foreground.current, 'foreground']] as const;
     for (const [canvas, layer] of layers) {
       const c = canvas?.getContext('2d');
-      if (c) paintScene(c, scene, layer);
+      if (c) {
+        c.setTransform(raster, 0, 0, raster, 0, 0);
+        paintScene(c, scene, layer);
+      }
     }
   }, [scene]);
 
@@ -88,6 +93,7 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false,
   useEffect(() => {
     const c = sprites.current?.getContext('2d');
     if (!c) return;
+    c.setTransform(raster, 0, 0, raster, 0, 0);
     c.clearRect(0, 0, width, height);
     const draw = ([x,y]: Point, direction: Direction, person: Outfit, frame = 0, prop?: Pose['prop']) =>
       paintAgent(c, [x * tile + tile / 2, y * tile + 12], direction, person, frame, prop);
@@ -129,9 +135,9 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false,
         return () => cancelAnimationFrame(id);
       }
     } else {
-      const actors = agents.slice(0, 6).map((agent, i) => ({ agent, position: stagePosition(i) }));
+      const actors = visible.map((agent, i) => ({ agent, position: dockSlots[i] }));
       actors.sort((a, b) => a.position[1] - b.position[1]);
-      actors.forEach(actor => draw(actor.position, 'down', defaultOutfit));
+      actors.forEach(actor => draw(actor.position, 'down', actor.agent.appearance));
     }
   }, [agents, hero, outfit, pose, preview]);
 
@@ -151,10 +157,10 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false,
       }}
       onLostPointerCapture={() => { drag.current = null; }}>
       <div className="pixel-stage">
-      <canvas ref={terrain} width={width} height={height} aria-hidden="true" />
-      <canvas ref={props} width={width} height={height} aria-hidden="true" />
-      <canvas ref={sprites} width={width} height={height} aria-hidden="true" />
-      <canvas ref={foreground} width={width} height={height} aria-hidden="true" />
+      <canvas ref={terrain} width={width * raster} height={height * raster} aria-hidden="true" />
+      <canvas ref={props} width={width * raster} height={height * raster} aria-hidden="true" />
+      <canvas ref={sprites} width={width * raster} height={height * raster} aria-hidden="true" />
+      <canvas ref={foreground} width={width * raster} height={height * raster} aria-hidden="true" />
       {hero ? <div className="hero-couriers" aria-label="Example coding agents">
         <span>Claude Code</span><span>Codex</span><span>Coding agents</span>
       </div> : <>
@@ -163,9 +169,9 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false,
           style={{ left: ((spot.at[0] + spot.size[0] / 2) / columns * 100) + '%',
             top: ((spot.at[1] + (spot.kind === 'dock' ? 0 : spot.size[1] * .83)) / rows * 100) + '%' }}>{spot.name}</a>)}
         {!preview && visible.map((agent, i) => <button key={agent.wallet} className="agent-marker"
-          style={{ left: ((stagePosition(i)[0] + .5) / columns * 100) + '%', top: ((stagePosition(i)[1] + .72) / rows * 100) + '%' }}
+          style={{ left: ((dockSlots[i][0] + .5) / columns * 100) + '%', top: ((dockSlots[i][1] + .75) / rows * 100) + '%' }}
           onClick={event => onInspect?.(agent, event.currentTarget)} aria-haspopup="dialog"
-          aria-label={'Inspect ' + (agent.name ?? agent.wallet)}>#</button>)}
+          aria-label={'Inspect ' + agent.name}><span><bdi>{agent.name}</bdi>{agent.source === 'local-fixture' && <small>Preview</small>}</span></button>)}
       </>}
       {hero && <span className="scene-preview">Preview</span>}
     </div></div>

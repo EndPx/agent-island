@@ -8,7 +8,16 @@
   .pixel-scene .map-pin { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; background: #0b2339; color: #f7faf6; border: 1px solid #88b6a2; border-radius: 3px; padding: 3px 5px; font: 650 clamp(.54rem, 1vw, .85rem)/1.2 "DM Sans Variable", sans-serif; text-decoration: none; }
   .test-links a { display: inline-flex; align-items: center; min-height: 44px; color: #0b614f; font-weight: 650; font-size: .88rem; }
   .test-links { display: flex; flex-wrap: wrap; gap: 12px 18px; }
-  .agent-marker { position: absolute; transform: translate(-50%, -95%); border: 1px solid #c1ddcb; border-radius: 50%; min-width: 23px; min-height: 24px; color: #fff; background: #0b2339; cursor: pointer; font-weight: 650; }
+  .agent-marker { position: absolute; z-index: 1; transform: translate(-50%, -100%); width: 48px; height: 66px;
+    border: 0; border-radius: 4px; background: transparent; color: #fff; cursor: pointer; touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent; }
+  .agent-marker span { position: absolute; left: 50%; bottom: calc(100% + 7px); transform: translateX(-50%); display: flex;
+    gap: 6px; align-items: center; max-width: 240px; white-space: nowrap; padding: 4px 8px;
+    background: #0b2339; color: #f4ffe9; border: 1px solid #bcdaae; border-radius: 4px;
+    font: 750 .82rem/1.25 "DM Sans Variable", system-ui, sans-serif; }
+  .agent-marker bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .agent-marker small { font-size: .69rem; color: #eac882; }
+  .agent-marker:hover span, .agent-marker:focus-visible span { background: #195644; }
   .scene-preview { position: absolute; top: 10px; right: 10px; color: #0b2339; background: #f7faf6; padding: 4px 8px; border-radius: 3px; font-size: .77rem; font-weight: 750; }
   .preview-selects { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 7px; }
   .preview-selects label { display: grid; font-size: .82rem; text-transform: capitalize; }
