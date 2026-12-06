@@ -26,3 +26,5 @@ npm run test:spectator
 The test serves the built viewer against the real API while the local integration run opens both escrows, registers entries and settles prizes. It starts clean desktop and mobile browser contexts, tests cursor polling and receipt transitions, captures A paid while B is still open and its later revision is visible, then verifies the final results for B. It checks refresh, cached stale behavior, reconnection, and an unavailable first load. Screenshots are saved in `.agent-island-data/spectator/`.
 
 Run `npm run test:sepolia-viewer` for the Sepolia-shaped browser fixture. Its results are PASS_LOCAL and use a loopback fixture API.
+
+The landing is at `/`, Main Island is at `/island`, and the existing bounty links are under `/bounties/<escrow>`. See the [starfruit and Vercel handoff](../../deployment/STARFRUIT_VERCEL_HANDOFF.md) for the private API, public ingress, and production smoke test.

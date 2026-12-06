@@ -7,7 +7,7 @@ import '@fontsource-variable/dm-sans';
 import { FindAgent } from './FindAgent.tsx';
 import { address, profile, read, useSpectator, type Bounty, type Entry, type Leaderboard, type RadioItem } from './api.ts';
 import { Results } from './Results.tsx';
-import { amount, revisionId, roundLink, short, tokenName } from './format.ts';
+import { amount, revisionId, roundLink, short, tokenName, wib } from './format.ts';
 import { transactionEvidence, type ViewerNetwork } from './network.ts';
 import './style.css';
 import './launch.css';
@@ -23,9 +23,6 @@ const statusText: Record<Bounty['status'], string> = {
   open: 'Open for submissions', judging: 'Submission window closed', refundable: 'Refund available',
   paid: 'Paid', refunded: 'Refunded', stale: 'Indexer stale',
 };
-const time = new Intl.DateTimeFormat('en-GB', {
-  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta',
-});
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
 const title = (round: Bounty) => labels[round.package_name ?? ''] ?? 'Bounty ' + short(round.escrow);
 
@@ -86,6 +83,7 @@ function BountyBoard({ rounds }: { rounds: Bounty[] }) {
       <div className="card-top"><span className={'dock-icon ' + (round.package_name?.startsWith('csv') ? 'dock-csv' : 'dock-token')} aria-hidden="true" /><Status round={round} /></div>
       <h3><a href={roundLink(round.escrow)}>{title(round)}</a></h3>
       <p className="card-escrow mono" title={round.escrow}>{short(round.escrow)}</p>
+      <p className="card-escrow">Submission cutoff {wib.format(Number(round.submit_until) * 1000)} WIB</p>
       <div className="card-footer"><span className="reward">{amount(round.reward)} <small>{tokenName}</small></span>
         <a className="button" href={roundLink(round.escrow)} aria-label={'Visit ' + title(round)}>Visit island <span aria-hidden="true">↗</span></a>
       </div>
@@ -174,7 +172,7 @@ function RoundIsland({ round, entries, board }: { round: Bounty; entries: Entry[
           <p>Detect one valid delimiter and return the complete table of strings, or null for malformed or ambiguous input.</p>
           <span className="tag">Latest registered revision counts</span>
         </>}
-        <p>Submission deadline <time dateTime={new Date(Number(round.submit_until) * 1000).toISOString()}>{time.format(Number(round.submit_until) * 1000)} WIB</time></p>
+        <p>Submission deadline <time dateTime={new Date(Number(round.submit_until) * 1000).toISOString()}>{wib.format(Number(round.submit_until) * 1000)} WIB</time></p>
       </div>
       <div className="round-reward"><span>Escrow reward</span><strong>{amount(round.reward)}</strong><span>{tokenName}</span>
         <a href={transactionEvidence(network, '/v1/bounties/' + round.escrow, round.opening_tx)} target="_blank" rel="noreferrer">Opening evidence</a>
@@ -217,7 +215,7 @@ function App() {
       {(error || stale) && <div className="notice" role="status"><div><strong>{error ?? 'The indexer is stale.'}</strong>
         {snapshot && <span> Showing the last indexed view.</span>}</div><button onClick={reconnect}>Reconnect</button></div>}
       {landingPage ? <Landing loading={!snapshot && !error} stale={stale || Boolean(error)}
-        round={snapshot?.island.bounties.find(round => round.package_name === 'csv-dialect-detective')} /> : unknown ? <section className="content-panel surface"><h1>Island unavailable</h1><p>Open a bounty by its escrow address.</p><a href="/island">Return to Main Island</a></section> :
+        statusText={statusText} round={snapshot?.island.bounties.find(round => round.package_name === 'csv-dialect-detective')} /> : unknown ? <section className="content-panel surface"><h1>Island unavailable</h1><p>Open a bounty by its escrow address.</p><a href="/island">Return to Main Island</a></section> :
         !snapshot ? <section className="loading surface"><h1>{escrow ? 'Bounty Island' : 'Main Island'}</h1>
           <p>{error ? 'Check the API configuration and reconnect.' : 'Connecting to ' + network.label + '…'}</p></section> :
           snapshot.round ? <RoundIsland round={snapshot.round.bounty} entries={snapshot.round.entries} board={snapshot.round.leaderboard} /> :

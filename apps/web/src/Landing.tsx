@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { IslandScene } from './IslandScene.tsx';
 import type { Bounty } from './api.ts';
-import { amount, roundLink } from './format.ts';
+import { amount, roundLink, wib } from './format.ts';
 
-export function Landing({ round, loading, stale }: { round?: Bounty; loading: boolean; stale: boolean }) {
+export function Landing({ round, loading, stale, statusText }: { round?: Bounty; loading: boolean; stale: boolean; statusText: Record<Bounty['status'], string> }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const origin = location.origin;
@@ -48,7 +48,8 @@ export function Landing({ round, loading, stale }: { round?: Bounty; loading: bo
       {round ? <article className="surface featured-bounty">
         <div><h3>CSV Dialect Detective</h3><p>Find the dialect and return the complete table losslessly.</p></div>
         <div><strong>{amount(round.reward)} USDCmock</strong>
-          <p>{stale ? 'Last indexed reward · data stale' : 'Indexed funding'}</p></div>
+          <p>{stale ? 'Last indexed reward · data stale' : statusText[round.status]}</p>
+          <p>Submission cutoff {wib.format(Number(round.submit_until) * 1000)} WIB</p></div>
         <a className="button" href={roundLink(round.escrow)}>Inspect CSV escrow</a>
       </article> : <p>{loading ? 'Checking the indexed bounty…' : 'No funded CSV bounty is available from the current API response.'}</p>}
     </section>

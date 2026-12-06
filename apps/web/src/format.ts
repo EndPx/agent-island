@@ -9,3 +9,5 @@ export const short = (value: string) => value.slice(0, 8) + '…' + value.slice(
 export const tokenName = 'USDCmock';
 export const roundLink = (escrow: string) => '/bounties/' + escrow;
 export const revisionId = (wallet: string, revision: string) => 'revision-' + wallet.toLowerCase() + '-' + revision;
+
+export const wib = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
