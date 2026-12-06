@@ -1,0 +1,21 @@
+[Unit]
+Description=Agent Island Sepolia REST API and indexer
+After=network-online.target agent-island-attestor.service
+Wants=network-online.target
+
+[Service]
+User=pencari
+WorkingDirectory=/home/pencari/code/agent-island
+EnvironmentFile=/home/pencari/code/agent-island/.agent-island-data/starfruit-readonly.env
+ExecStart=/home/pencari/code/agent-island/.local/bin/node apps/api/main.ts
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/home/pencari/code/agent-island/.agent-island-data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

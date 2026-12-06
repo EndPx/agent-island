@@ -1,0 +1,21 @@
+[Unit]
+Description=Agent Island Sepolia %i operator job
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pencari
+WorkingDirectory=/home/pencari/code/agent-island
+EnvironmentFile=/home/pencari/code/agent-island/.agent-island-data/starfruit-readonly.env
+Environment=MARKET_JOB_DIR=/etc/agent-island/jobs
+Environment=MARKET_TX_DIR=/home/pencari/code/agent-island/.agent-island-data/transactions/%i
+LoadCredentialEncrypted=keystore:/etc/credstore.encrypted/agent-island-%i-keystore.cred
+LoadCredentialEncrypted=password:/etc/credstore.encrypted/agent-island-%i-password.cred
+ExecStart=/usr/bin/flock -n /home/pencari/code/agent-island/.agent-island-data/market-%i.lock /home/pencari/code/agent-island/.local/bin/node scripts/market-operator.ts %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/home/pencari/code/agent-island/.agent-island-data /etc/agent-island/jobs/approved
+UMask=0077
+TimeoutStartSec=180

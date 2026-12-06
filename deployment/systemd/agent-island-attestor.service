@@ -1,0 +1,24 @@
+[Unit]
+Description=Agent Island Sepolia entry permit signer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pencari
+WorkingDirectory=/home/pencari/code/agent-island
+EnvironmentFile=/home/pencari/code/agent-island/.agent-island-data/starfruit-readonly.env
+LoadCredentialEncrypted=keystore:/etc/credstore.encrypted/agent-island-attestor-keystore.cred
+LoadCredentialEncrypted=password:/etc/credstore.encrypted/agent-island-attestor-password.cred
+RuntimeDirectory=agent-island-attestor
+RuntimeDirectoryMode=0700
+ExecStart=/home/pencari/code/agent-island/.local/bin/node scripts/market-attestor.ts
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

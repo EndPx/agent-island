@@ -17,10 +17,17 @@ export async function isolatedReport(db: DatabaseSync, indexer: Indexer, graders
     throw new Error('Isolated grading is unavailable on this network');
   }
   if (!graders.isolatedLocal) throw new Error('Local isolated runner is unavailable');
-  const bounty = db.prepare(`SELECT b.*,d.package_name FROM bounties b
+  const bounty = db.prepare(`SELECT b.*,d.package_name,d.package_digest,d.public_digest FROM bounties b
     JOIN drafts d ON b.chain_id=d.chain_id AND b.draft_id=d.draft_id WHERE b.chain_id=? AND b.escrow=?`)
-    .get(chainId, escrow) as { submit_until: string; finalize_until: string; rules_hash: Hex; package_name: PackageName; opening_block: number } | undefined;
+    .get(chainId, escrow) as { submit_until: string; finalize_until: string; rules_hash: Hex; package_name: PackageName;
+      package_digest: Hex; public_digest: Hex; opening_block: number } | undefined;
   if (!bounty) throw new Error('Bounty lacks an approved grader package');
+  if (chainId === 11155111) {
+    const locked = await graders.metadata(bounty.package_name);
+    if (locked.packageDigest !== bounty.package_digest || locked.publicDigest !== bounty.public_digest) {
+      throw new Error('Indexed bounty uses a different grader package');
+    }
+  }
   const checkpoint = indexer.status();
   if (!checkpoint) throw new Error('Wait for a canonical indexer checkpoint');
   const stable = await client.getBlock({ blockNumber: BigInt(checkpoint.block_number as number) });

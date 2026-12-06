@@ -1,0 +1,12 @@
+[Unit]
+Description=Grade one indexed Sepolia escrow in the isolated Starfruit runner
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/pencari/code/agent-island
+Environment=SEPOLIA_SETTLEMENT=1 G02_RUN_USER=pencari
+EnvironmentFile=/home/pencari/code/agent-island/.agent-island-data/starfruit-readonly.env
+ExecStart=/home/pencari/code/agent-island/.local/bin/node scripts/prepare-local-verdict.ts %i
+UMask=0077
+TimeoutStartSec=360

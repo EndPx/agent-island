@@ -11,10 +11,12 @@ export const packages = {
   'csv-dialect-detective': {
     manifest: '0xbc3968782ed206947da1e84b6ad0262b7b091a28062c272d00d29a2d33d82bb6',
     reward: 1_000_000_000n, reference: 'reference', negative: 'reject-all', cards: 5,
+    scoring: 'Pass all five public cards and match at least one held-out file. Rank by exact held-out matches.',
   },
   'smallest-exact-token-converter': {
     manifest: '0x07931e2f9645cf205e72e58696b2a0533e7d5a0942c303661de18d85aeaac391',
     reward: 500_000_000n, reference: 'compact', negative: 'float', cards: 8,
+    scoring: 'Pass every correctness case. Rank by fewest raw UTF-8 bytes in the registered source.',
   },
 } as const;
 export type PackageName = keyof typeof packages;

@@ -23,6 +23,7 @@ export const bounty = z.object({
   chain_id: tick, escrow: address, reward: atomic, submit_until: atomic, finalize_until: atomic,
   opening_tx: observedTx, opening_block: tick,
   package_name: z.string().nullable(),
+  brief: z.string().nullable().optional(),
   status: z.enum(['open', 'judging', 'refundable', 'paid', 'refunded', 'stale']),
   settlement: settlement.nullable(), settlementEvidence: z.enum(['confirmed', 'finalized']).nullable(),
   visitors: z.array(visitor).default([]),

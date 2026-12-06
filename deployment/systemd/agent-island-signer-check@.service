@@ -1,0 +1,18 @@
+[Unit]
+Description=Verify installed Agent Island Sepolia %i signer
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pencari
+WorkingDirectory=/home/pencari/code/agent-island
+EnvironmentFile=/home/pencari/code/agent-island/.agent-island-data/starfruit-readonly.env
+Environment=MARKET_JOB_DIR=/etc/agent-island/jobs
+LoadCredentialEncrypted=keystore:/etc/credstore.encrypted/agent-island-%i-keystore.cred
+LoadCredentialEncrypted=password:/etc/credstore.encrypted/agent-island-%i-password.cred
+ExecStart=/home/pencari/code/agent-island/.local/bin/node scripts/market-check-signer.ts %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectSystem=strict
+UMask=0077

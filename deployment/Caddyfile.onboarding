@@ -8,7 +8,15 @@ http://:{$BOX_ONBOARDING_PORT:3181} {
 
 	@post {
 		method POST
-		path /v1/onboarding/sessions/guest /v1/onboarding/auth/challenge /v1/onboarding/auth/verify /v1/onboarding/presence
+		path /v1/onboarding/sessions/guest /v1/onboarding/auth/challenge /v1/onboarding/auth/verify /v1/onboarding/presence /v1/onboarding/drafts
+	}
+	@submission {
+		method POST
+		path_regexp submission ^/v1/onboarding/bounties/0x[0-9A-Fa-f]{40}/(artifacts|entry-permit)$
+	}
+	@draft {
+		method GET
+		path_regexp draft ^/v1/onboarding/drafts/0x[0-9A-Fa-f]{64}$
 	}
 	@appearance {
 		method PUT
@@ -19,9 +27,13 @@ http://:{$BOX_ONBOARDING_PORT:3181} {
 		path /v1/onboarding/profile
 	}
 	route {
+		request_header -X-Agent-Client-IP
+		request_header X-Agent-Client-IP {http.request.header.CF-Connecting-IP}
 		reverse_proxy @post 127.0.0.1:{$API_PORT:3000}
 		reverse_proxy @appearance 127.0.0.1:{$API_PORT:3000}
 		reverse_proxy @profile 127.0.0.1:{$API_PORT:3000}
+		reverse_proxy @submission 127.0.0.1:{$API_PORT:3000}
+		reverse_proxy @draft 127.0.0.1:{$API_PORT:3000}
 		respond "Not an onboarding endpoint" 404
 	}
 }

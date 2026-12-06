@@ -27,15 +27,23 @@ export class Auth {
   private readonly inviteHash: Hex | null;
   readonly provider: IdentityProvider;
   readonly origin: URL;
-  constructor(db: DatabaseSync, provider: IdentityProvider, origin: URL, inviteHash: Hex | null = null) {
+  constructor(db: DatabaseSync, provider: IdentityProvider, origin: URL, inviteHash: Hex | null = null, openEnrollment = false) {
     this.db = db;
     this.provider = provider;
     this.origin = origin;
     this.inviteHash = inviteHash;
-    this.audience = inviteHash ? 'onboarding' : 'market';
+    this.audience = inviteHash || openEnrollment ? 'onboarding' : 'market';
   }
 
   guest() {
+    if (this.audience === 'onboarding') {
+      const timestamp = now();
+      transaction(this.db, () => {
+        this.db.prepare("DELETE FROM challenges WHERE session_id IN (SELECT id FROM sessions WHERE audience='onboarding' AND expires_at<=?)")
+          .run(timestamp);
+        this.db.prepare("DELETE FROM sessions WHERE audience='onboarding' AND expires_at<=?").run(timestamp);
+      });
+    }
     const token = randomBytes(32).toString('base64url');
     this.db.prepare('INSERT INTO sessions(id,token_hash,expires_at,audience,onboarding_invite_hash) VALUES(?,?,?,?,?)')
       .run(randomUUID(), sha(token), now() + 3600, this.audience, this.inviteHash);
@@ -98,7 +106,7 @@ export class Auth {
     if (!same(signer, challenge.wallet)) throw new RequestFault(401, 'signer-mismatch');
     this.checkInviteWallet(signer);
     const resolved = await this.provider.find(challenge.name);
-    if (!resolved && this.inviteHash) throw new RequestFault(409, 'ens-registration-required');
+    if (!resolved && this.audience === 'onboarding') throw new RequestFault(409, 'ens-registration-required');
     if (!resolved || resolved.chainId !== this.provider.chainId || !same(resolved.wallet, signer)) {
       throw new RequestFault(403, 'forward-resolution-mismatch');
     }

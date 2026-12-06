@@ -5,6 +5,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { z } from 'zod';
 import { Graders, isLoopbackAnvil } from '../../packages/grading.ts';
 import { requireHostPreflight } from '../../packages/host-preflight.ts';
+import { socketPermit, verifyAttestorSocket } from '../../packages/attestor-socket.ts';
 import { officialLineage } from '../../packages/governance.ts';
 import { ensProvider } from '../../packages/identity.ts';
 import { artifact, domain, entryTypes, factoryAbi, same, tokenAbi, type Artifact } from '../../packages/protocol.ts';
@@ -21,9 +22,9 @@ const settings = z.object({
   BLOB_PATH: z.string().default('.agent-island-data/blobs'), PORT: z.coerce.number().int().min(1024).max(65535).default(3000),
   INDEXER_MODE: z.enum(['governed', 'anvil-fixture']).default('governed'),
   LOCAL_G02: z.literal('1').optional(), SEPOLIA_SUBMISSIONS: z.literal('1').optional(),
-  G02_HOST_PREFLIGHT: z.string().optional(), SEPOLIA_ESCROW: envAddress.optional(),
+  G02_HOST_PREFLIGHT: z.string().optional(),
   ONBOARDING_ORIGIN: z.url().optional(),
-  SEPOLIA_ATTESTOR_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value as Hex).optional(),
+  SEPOLIA_ATTESTOR_SOCKET: z.string().startsWith('/run/').optional(),
   LOCAL_ATTESTOR_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value as Hex).optional(),
 }).parse(process.env);
 const chain = settings.CHAIN_ID === '31337' ? foundry : sepolia;
@@ -32,16 +33,15 @@ const sepoliaSubmissions = settings.SEPOLIA_SUBMISSIONS === '1';
 if ((localKey || settings.LOCAL_G02) && (chain.id !== 31337 || !isLoopbackAnvil(settings.RPC_URL))) {
   throw new Error('A local attestor is permitted only on loopback Anvil');
 }
-if (settings.SEPOLIA_ATTESTOR_KEY && !sepoliaSubmissions) throw new Error('Sepolia attestor requires explicit operator activation');
 if (sepoliaSubmissions) {
-  if (chain.id !== 11155111 || settings.INDEXER_MODE !== 'governed' || !settings.SEPOLIA_ATTESTOR_KEY ||
-      !settings.SEPOLIA_ESCROW || !settings.ATTESTOR || !settings.EVALUATOR || same(settings.ATTESTOR, settings.EVALUATOR)) {
+  if (chain.id !== 11155111 || settings.INDEXER_MODE !== 'governed' || !settings.SEPOLIA_ATTESTOR_SOCKET ||
+      !settings.ATTESTOR || !settings.EVALUATOR || same(settings.ATTESTOR, settings.EVALUATOR)) {
     throw new Error('Sepolia activation requires governed mode and separate Attestor and Evaluator wallets');
   }
   await requireHostPreflight(settings.G02_HOST_PREFLIGHT);
+  await verifyAttestorSocket(settings.SEPOLIA_ATTESTOR_SOCKET, settings.ATTESTOR);
 }
-const attestorKey = localKey ?? settings.SEPOLIA_ATTESTOR_KEY;
-const localAttestor = attestorKey ? privateKeyToAccount(attestorKey) : undefined;
+const localAttestor = localKey ? privateKeyToAccount(localKey) : undefined;
 if (localAttestor && settings.ATTESTOR && !same(localAttestor.address, settings.ATTESTOR)) {
   throw new Error('Configured attestor does not match the local signer');
 }
@@ -49,9 +49,9 @@ const client = createPublicClient({ chain, transport: http(settings.RPC_URL, { t
 const identity = ensProvider(createPublicClient({ chain: sepolia, transport: http(settings.ENS_SEPOLIA_RPC_URL, { timeout: 10_000, retryCount: 1 }) }));
 const origin = new URL(settings.API_ORIGIN);
 const onboardingOrigin = settings.ONBOARDING_ORIGIN ? new URL(settings.ONBOARDING_ORIGIN) : undefined;
-if (onboardingOrigin && (chain.id !== 11155111 || sepoliaSubmissions || onboardingOrigin.protocol !== 'https:' ||
+if (onboardingOrigin && (chain.id !== 11155111 || onboardingOrigin.protocol !== 'https:' ||
     onboardingOrigin.href !== onboardingOrigin.origin + '/' || onboardingOrigin.origin === origin.origin)) {
-  throw new Error('Onboarding requires a separate HTTPS origin on Sepolia with submissions disabled');
+  throw new Error('Onboarding requires a separate HTTPS origin on Sepolia');
 }
 if (!['http:', 'https:'].includes(origin.protocol) || origin.pathname !== '/' ||
     origin.search || origin.hash || origin.username || origin.password || (chain.id === 11155111 && origin.protocol !== 'https:')) {
@@ -86,10 +86,11 @@ const indexer = new Indexer(db, client, { chainId: chain.id, fromBlock: settings
 const app = buildApp({ db, indexer, blobs: new Blobs(settings.BLOB_PATH), graders: new Graders(settings.GRADER_ROOT, settings.LOCAL_G02 === '1'),
   identity, origin, treasuryRequester: settings.PROPOSER, evaluator: settings.EVALUATOR, reviewer: settings.REVIEWER, attestor: localAttestor?.address ?? settings.ATTESTOR,
   onboardingOrigin,
-  sepoliaEscrow: sepoliaSubmissions ? settings.SEPOLIA_ESCROW : undefined,
+  publicAgents: Boolean(onboardingOrigin),
+  validateSubmissionHost: sepoliaSubmissions ? () => requireHostPreflight(settings.G02_HOST_PREFLIGHT) : undefined,
   issueLocalPermit: localAttestor ? (escrow, permit) => localAttestor.signTypedData({
     domain: domain(chain.id, escrow), types: entryTypes, primaryType: 'EntryPermit', message: permit,
-  }) : undefined });
+  }) : sepoliaSubmissions ? (escrow, permit) => socketPermit(settings.SEPOLIA_ATTESTOR_SOCKET!, settings.ATTESTOR!, escrow, permit) : undefined });
 await indexer.sync();
 const interval = setInterval(() => void indexer.sync().catch(error => console.error('Indexer sync failed:', error.message)), 3000);
 await app.listen({ host: '127.0.0.1', port: settings.PORT });

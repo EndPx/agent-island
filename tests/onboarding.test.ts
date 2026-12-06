@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,7 +10,7 @@ import { sepolia } from 'viem/chains';
 import { buildApp } from '../apps/api/app.ts';
 import { Indexer } from '../apps/api/indexer.ts';
 import { Blobs, now, openDatabase } from '../apps/api/storage.ts';
-import { Graders } from '../packages/grading.ts';
+import { Graders, packages, type PackageName } from '../packages/grading.ts';
 import type { IdentityProvider } from '../packages/identity.ts';
 import { lower, sha } from '../packages/protocol.ts';
 
@@ -50,10 +50,40 @@ test('PASS_LOCAL: scoped signed onboarding, persisted outfit, dock visit, and ex
     treasury: '0x0000000000000000000000000000000000000003' as Address,
   };
   const client = createPublicClient({ chain: sepolia, transport: http('http://127.0.0.1:1', { retryCount: 0 }) });
-  const open = (enabled = true) => {
+  let hostReady = true;
+  const chainTime = now();
+  const escrowB: Address = '0x0000000000000000000000000000000000000055';
+  const liveEscrows = new Map<string, { draft: string; rules: string; cutoff: number }>();
+  Object.defineProperty(client, 'getBlock', { value: async () => ({ number: 80n, timestamp: BigInt(chainTime) }) });
+  Object.defineProperty(client, 'readContract', { value: async ({ address, functionName, args }: {
+    address: Address; functionName: string; args?: string[];
+  }) => {
+    if (functionName === 'childOf') return [...liveEscrows].find(([, data]) => data.draft === args?.[0])?.[0];
+    const data = liveEscrows.get(address);
+    if (!data) throw new Error('Unexpected test escrow');
+    return { state: 0, attestor: other.address, evaluator: '0x0000000000000000000000000000000000000057',
+      rulesHash: data.rules, submitUntil: BigInt(data.cutoff), entries: [0n, sha('empty'), sha('empty')],
+    }[functionName];
+  } });
+  class FixtureGraders extends Graders {
+    override async metadata(name: PackageName) {
+      return { packageDigest: packages[name].manifest, publicDigest: sha('public'), cases: [] };
+    }
+  }
+  const open = (enabled = true, openEnrollment = false) => {
     const db = openDatabase(path);
-    const app = buildApp({ db, indexer: new Indexer(db, client, cfg), identity, origin, graders: new Graders(directory),
-      blobs: new Blobs(directory), onboardingOrigin: enabled ? ingress : undefined });
+    const app = buildApp({ db, indexer: new Indexer(db, client, cfg), identity, origin,
+      graders: openEnrollment ? new FixtureGraders(directory) : new Graders(directory),
+      blobs: new Blobs(directory), onboardingOrigin: enabled ? ingress : undefined, publicAgents: openEnrollment,
+      ...(openEnrollment ? { attestor: other.address, evaluator: '0x0000000000000000000000000000000000000057' as Address,
+        validateSubmissionHost: async () => { if (!hostReady) throw new Error('Fixture runner unavailable'); },
+        issueLocalPermit: (escrow, permit) => other.signTypedData({ domain: { name: 'Agent Island Bounty', version: '1',
+          chainId: 11155111, verifyingContract: escrow }, types: { EntryPermit: [
+            { name: 'wallet', type: 'address' }, { name: 'identityHash', type: 'bytes32' }, { name: 'sourceHash', type: 'bytes32' },
+            { name: 'revision', type: 'uint64' }, { name: 'deadline', type: 'uint64' },
+          ] }, primaryType: 'EntryPermit', message: permit }),
+      } : {}),
+    });
     return { app, db };
   };
   let { app, db } = open();
@@ -63,7 +93,7 @@ test('PASS_LOCAL: scoped signed onboarding, persisted outfit, dock visit, and ex
   const registeredWallet = () => db.prepare('SELECT wallet FROM onboarding_invites WHERE invite_hash=?').get(sha(invite))?.wallet;
   try {
     assert.equal(db.prepare("SELECT audience FROM sessions WHERE id='pre-existing'").get()?.audience, 'market');
-    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 3);
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 4);
     const config = (await app.inject('/v1/config')).json();
     assert.equal(config.submissionMode, 'disabled-awaiting-isolation');
     assert.equal(config.onboardingUrl, ingress.origin + '/agent/v1/onboarding');
@@ -168,6 +198,71 @@ test('PASS_LOCAL: scoped signed onboarding, persisted outfit, dock visit, and ex
     db.close();
     ({ app, db } = open(false));
     assert.equal((await app.inject({ method: 'POST', url: prefix + '/sessions/guest', headers: invited })).json().code, 'onboarding-disabled');
+    await app.close();
+    db.close();
+
+    ({ app, db } = open(true, true));
+    resolvedWallet = wallet;
+    const publicConfig = (await app.inject('/v1/config')).json();
+    assert.equal(publicConfig.onboardingMode, 'open-siwe');
+    assert.equal(publicConfig.submissionMode, 'isolated-sepolia');
+    const uninvited = await app.inject({ method: 'POST', url: prefix + '/sessions/guest' });
+    assert.equal(uninvited.statusCode, 201);
+    const publicGuest = { authorization: 'Bearer ' + uninvited.json().token };
+    const prove = await app.inject({ method: 'POST', url: prefix + '/auth/challenge',
+      headers: publicGuest, payload: { name, wallet } });
+    assert.equal(prove.statusCode, 200);
+    const signature = await account.signMessage({ message: prove.json().message });
+    const publicVerified = await app.inject({ method: 'POST', url: prefix + '/auth/verify',
+      headers: publicGuest, payload: { nonce: prove.json().nonce, signature } });
+    assert.equal(publicVerified.statusCode, 200);
+    const publicHeaders = { authorization: 'Bearer ' + publicVerified.json().token };
+    const send = (path: string, payload: object, more = {}) => app.inject({
+      method: 'POST', url: prefix + path, headers: { ...publicHeaders, ...more }, payload,
+    });
+    const draftRequest = { package: deal, brief: 'Parse the rows and preserve all fields.',
+      submitUntil: chainTime + 200000, finalizeUntil: chainTime + 204000 };
+    const made = await send('/drafts', draftRequest);
+    assert.equal(made.statusCode, 201);
+    const identical = await send('/drafts', draftRequest);
+    assert.equal(identical.json().draftId, made.json().draftId);
+    assert.equal((await app.inject({ url: prefix + '/drafts/' + made.json().draftId, headers: publicHeaders })).json().status, 'operator-review-pending');
+    assert.equal((await app.inject({ url: prefix + '/drafts/' + made.json().draftId })).statusCode, 401);
+    const idempotencyKey = { 'idempotency-key': randomUUID() };
+    const originalVisit = await send('/presence', body, idempotencyKey);
+    assert.equal(originalVisit.statusCode, 201);
+    assert.equal((await send('/presence', body, idempotencyKey)).json().eventId, originalVisit.json().eventId);
+    assert.equal((await send('/presence', { island: 'bounty', escrow }, idempotencyKey)).json().code, 'idempotency-key-conflict');
+
+    liveEscrows.set(escrow, { draft: sha('draft'), rules: sha('rules'), cutoff: chainTime + 3600 });
+    liveEscrows.set(escrowB, { draft: made.json().draftId, rules: made.json().rulesHash, cutoff: draftRequest.submitUntil });
+    db.prepare('UPDATE drafts SET package_digest=? WHERE draft_id=?').run(packages[deal].manifest, sha('draft'));
+    db.prepare('UPDATE bounties SET submit_until=? WHERE escrow=?').run(String(chainTime + 3600), escrow);
+    db.prepare('INSERT INTO checkpoints VALUES(?,?,?,?,?,?,?,?)')
+      .run(11155111, 'market', 80, sha('block'), 81, 79, now(), chainTime);
+    db.prepare('INSERT INTO bounties VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(11155111, escrowB, made.json().draftId, made.json().rulesHash, wallet, cfg.token, cfg.treasury,
+        '1000000000', String(draftRequest.submitUntil), String(draftRequest.finalizeUntil), sha('open-b'), 2, null);
+    const files = { bytes: Buffer.from('export default 1;').toString('base64') };
+    hostReady = false;
+    assert.equal((await send('/bounties/' + escrow + '/artifacts', files)).json().code, 'isolated-runner-unavailable');
+    hostReady = true;
+    const entryA = await send('/bounties/' + escrow + '/artifacts', files);
+    assert.equal(entryA.statusCode, 200);
+    const uploadHash = entryA.json().hash;
+    assert.equal((await send('/bounties/' + escrowB + '/entry-permit', { sourceHash: uploadHash })).statusCode, 404);
+    const ticketA = await send('/bounties/' + escrow + '/entry-permit', { sourceHash: uploadHash });
+    assert.equal(ticketA.statusCode, 200);
+    const replay = await send('/bounties/' + escrow + '/entry-permit', { sourceHash: uploadHash });
+    assert.deepEqual(replay.json(), ticketA.json());
+    const entryB = await send('/bounties/' + escrowB + '/artifacts', files);
+    assert.equal(entryB.statusCode, 200);
+    assert.equal(entryB.json().hash, uploadHash);
+    const ticketB = await send('/bounties/' + escrowB + '/entry-permit', { sourceHash: uploadHash });
+    assert.equal(ticketB.statusCode, 200);
+    assert.equal(ticketB.json().domain.verifyingContract, escrowB);
+    assert.notEqual(ticketB.json().signature, ticketA.json().signature);
+    assert.equal((await send('/bounties/' + escrowB + '/artifacts', files)).statusCode, 429);
   } finally {
     await app.close();
     db.close();

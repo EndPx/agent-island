@@ -148,6 +148,7 @@ function RoundIsland({ detail, mode, stale, signal, notice, pending }: IslandSta
         <span className="tag">{network.label}</span>
         <BountyStatus round={round} mode={mode} stale={stale} />
         <p className="mono break">{round.escrow}</p>
+        {round.brief && <p>{round.brief}</p>}
         {round.package_name === 'csv-dialect-detective' && <>
           <p>Detect one valid delimiter and return the complete table of strings, or null for malformed or ambiguous input.</p>
           <span className="tag">Latest registered revision counts</span>

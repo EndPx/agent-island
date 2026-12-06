@@ -20,6 +20,9 @@ case "${1:-}" in
   --limits-only) [[ $# == 1 ]] || exit 2; mode=limits ;;
   --registered)
     [[ $# == 3 ]] || exit 2
+    umask 077
+    exec 9>/run/lock/agent-island-g02-grading.lock
+    /usr/bin/flock -n 9 || { printf '%s\n' 'Grading host busy. Retry after the current replay.' >&2; exit 75; }
     mode=registered
     request=$2
     grader_root=$3

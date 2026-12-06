@@ -1,5 +1,5 @@
 import Fastify from 'fastify';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { Buffer } from 'node:buffer';
 import { getAddress, parseAbiItem, parseEventLogs, type Address, type Hex } from 'viem';
@@ -7,8 +7,9 @@ import { z } from 'zod';
 import { Graders, isLoopbackAnvil, packages, type PackageName } from '../../packages/grading.ts';
 import { approvalData, assertOperation, assertSeparation, governanceEvents, guardedAccountAbi, operation, requestOpening } from '../../packages/governance.ts';
 import { IdentityError, type IdentityProvider } from '../../packages/identity.ts';
-import { calldataDigest, domain, entryTypes, escrowAbi, lower, openingData, same, serialize, sha, tokenAbi } from '../../packages/protocol.ts';
-import { Auth, RequestFault } from './auth.ts';
+import { calldataDigest, domain, entryTypes, escrowAbi, factoryAbi, lower, openingData, same, serialize, sha, tokenAbi } from '../../packages/protocol.ts';
+import { Auth, RequestFault, type Binding } from './auth.ts';
+import { agentLimits } from './agent-limits.ts';
 import { Indexer } from './indexer.ts';
 import { islandSkill } from './island-skill.ts';
 import { registerOnboarding, visitors } from './onboarding.ts';
@@ -21,17 +22,23 @@ const scope = z.object({ escrow: address });
 const draftParam = z.object({ id: hex32 });
 const cursor = z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0);
 const opId = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
+const draftInput = z.strictObject({ package: pack, packageDigest: hex32, publicDigest: hex32,
+  attestor: address, evaluator: address, submitUntil: z.number().int().positive(), finalizeUntil: z.number().int().positive() });
+const marketDraft = z.strictObject({ package: pack, submitUntil: z.number().int().positive(),
+  finalizeUntil: z.number().int().positive(), brief: z.string().trim().min(12).max(2000) });
+const day = 86400n;
 
 type Draft = { draft_id: Hex; identity_hash: Hex; package_name: PackageName; package_digest: Hex; public_digest: Hex;
   rules_hash: Hex; config_json: string; calldata: Hex; config_digest: Hex };
-type Bounty = { escrow: Address; draft_id: Hex; package_name: PackageName | null; submit_until: string; finalize_until: string; reward: string; opening_block: number };
+type Bounty = { escrow: Address; draft_id: Hex; package_name: PackageName | null; submit_until: string; finalize_until: string; reward: string; opening_block: number; rules_hash: Hex };
 type Attestation = { wallet: Address; identityHash: Hex; sourceHash: Hex; revision: bigint; deadline: bigint };
 
 export type AppSettings = {
   db: DatabaseSync; indexer: Indexer; blobs: Blobs; graders: Graders; identity: IdentityProvider;
   origin: URL; reviewer?: Address; treasuryRequester?: Address; evaluator?: Address; attestor?: Address;
-  sepoliaEscrow?: Address;
   onboardingOrigin?: URL;
+  publicAgents?: boolean;
+  validateSubmissionHost?: () => Promise<void>;
   issueLocalPermit?: (escrow: Address, permit: Attestation) => Promise<Hex>;
 };
 
@@ -42,10 +49,10 @@ export function buildApp(settings: AppSettings) {
   const isolatedSubmission = chainId === 31337 && isLoopbackAnvil(client.transport.url) &&
     graders.isolatedLocal && Boolean(issueLocalPermit);
   const isolatedSepolia = chainId === 11155111 && cfg.mode === 'governed' && identity.chainId === chainId &&
-    Boolean(settings.sepoliaEscrow && issueLocalPermit && attestor && settings.evaluator);
+    Boolean(settings.validateSubmissionHost && issueLocalPermit && attestor && settings.evaluator);
   const onboardingUrl = settings.onboardingOrigin && new URL('/agent/v1/onboarding', settings.onboardingOrigin);
-  if (settings.onboardingOrigin && (chainId !== 11155111 || identity.chainId !== chainId || isolatedSepolia)) {
-    throw new Error('Onboarding requires Sepolia with submissions disabled');
+  if (settings.onboardingOrigin && (chainId !== 11155111 || identity.chainId !== chainId)) {
+    throw new Error('Onboarding requires Sepolia identity resolution');
   }
   const app = Fastify({ bodyLimit: 128 * 1024, trustProxy: false });
   const auth = new Auth(db, identity, origin);
@@ -57,16 +64,39 @@ export function buildApp(settings: AppSettings) {
     return saved;
   }
 
-  const publicBounties = `SELECT b.*,d.package_name FROM bounties b
-    LEFT JOIN drafts d ON d.chain_id=b.chain_id AND d.draft_id=b.draft_id`;
+  const publicBounties = `SELECT b.*,d.package_name,d.package_digest,d.public_digest,p.brief FROM bounties b
+    LEFT JOIN drafts d ON d.chain_id=b.chain_id AND d.draft_id=b.draft_id
+    LEFT JOIN draft_briefs p ON p.chain_id=b.chain_id AND p.draft_id=b.draft_id`;
   function bounty(escrow: Address) {
     const saved = db.prepare(publicBounties + ' WHERE b.chain_id=? AND b.escrow=?').get(chainId, lower(escrow)) as Bounty | undefined;
     if (!saved) throw new RequestFault(404, 'bounty-not-found');
     return saved;
   }
-  registerOnboarding(app, db, identity, origin, Boolean(settings.onboardingOrigin), escrow =>
-    db.prepare(publicBounties + " WHERE b.chain_id=? AND b.escrow=? AND d.package_name='csv-dialect-detective'")
-      .get(chainId, escrow) !== undefined);
+  registerOnboarding(app, db, identity, origin, Boolean(settings.onboardingOrigin), Boolean(settings.publicAgents), escrow =>
+    db.prepare('SELECT 1 FROM bounties WHERE chain_id=? AND escrow=?').get(chainId, escrow) !== undefined, (scoped, bind) => {
+    scoped.post('/drafts', async (request, reply) => {
+      const binding = bind(request);
+      const input = marketDraft.parse(request.body);
+      if (!attestor || !settings.evaluator || same(attestor, settings.evaluator)) {
+        throw new RequestFault(503, 'market-signers-unconfigured');
+      }
+      if (reviewer && same(binding.wallet, reviewer)) throw new RequestFault(403, 'reviewer-cannot-author-draft');
+      const locked = await graders.metadata(input.package);
+      return createDraft(binding, { ...input, ...locked, attestor, evaluator: settings.evaluator }, reply, input.brief);
+    });
+    scoped.get('/drafts/:id', request => {
+      const binding = bind(request);
+      const saved = draft(draftParam.parse(request.params).id);
+      if (!same(binding.wallet, JSON.parse(saved.config_json).creator)) throw new RequestFault(404, 'draft-not-found');
+      const brief = db.prepare('SELECT brief FROM draft_briefs WHERE chain_id=? AND draft_id=?').get(chainId, saved.draft_id)?.brief;
+      const open = db.prepare('SELECT escrow,opening_tx FROM bounties WHERE chain_id=? AND draft_id=?').get(chainId, saved.draft_id);
+      return { draftId: saved.draft_id, package: saved.package_name, brief, config: JSON.parse(saved.config_json),
+        status: open ? 'funded' : preflightPassed(saved) ? 'governance-pending' : 'operator-review-pending',
+        funding: open ?? null };
+    });
+    scoped.post('/bounties/:escrow/artifacts', request => upload(request, bind(request)));
+    scoped.post('/bounties/:escrow/entry-permit', request => permitFor(request, bind(request)));
+  });
   function phase(row: Bounty) {
     const settled = db.prepare('SELECT * FROM settlements WHERE chain_id=? AND escrow=?').get(chainId, row.escrow);
     const checkpoint = indexer.status();
@@ -114,8 +144,9 @@ export function buildApp(settings: AppSettings) {
   app.get('/v1/config', () => ({
     chainId, factory, token, treasury, confirmations: cfg.confirmations, governance: cfg.mode,
     submissionMode: isolatedSubmission ? 'isolated-local' : isolatedSepolia ? 'isolated-sepolia' : 'disabled-awaiting-isolation',
-    onboardingMode: settings.onboardingOrigin ? 'invite-only' : 'disabled',
+    onboardingMode: settings.onboardingOrigin ? settings.publicAgents ? 'open-siwe' : 'invite-only' : 'disabled',
     onboardingUrl: onboardingUrl?.href ?? null,
+    agentLimits,
     indexer: indexer.status() ?? null,
   }));
   app.get('/v1/island', () => ({
@@ -229,7 +260,9 @@ export function buildApp(settings: AppSettings) {
 
   app.get('/v1/packages/:name', async request => {
     const { name } = z.object({ name: pack }).parse(request.params);
-    return graders.metadata(name);
+    const settings = packages[name];
+    return { ...await graders.metadata(name), rewardAtomic: settings.reward.toString(), scoring: settings.scoring,
+      tieBreak: 'Earliest canonical registration of the graded revision. Latest registered revision counts.' };
   });
   app.get('/v1/packages/:name/starter', async (request, reply) => {
     const { name } = z.object({ name: pack }).parse(request.params);
@@ -241,29 +274,36 @@ export function buildApp(settings: AppSettings) {
     return graders.preview(name, control);
   });
 
-  app.post('/v1/drafts', async (request, reply) => {
-    const binding = authenticated(request);
-    const d = z.object({ package: pack, packageDigest: hex32, publicDigest: hex32,
-      attestor: address, evaluator: address, submitUntil: z.number().int().positive(), finalizeUntil: z.number().int().positive() }).strict().parse(request.body);
+  async function createDraft(binding: Binding, d: z.infer<typeof draftInput>, reply: FastifyReply, brief?: string) {
+    const timestamp = (await client.getBlock()).timestamp;
     if (same(d.attestor, d.evaluator) || (attestor && !same(d.attestor, attestor)) ||
-        d.submitUntil >= d.finalizeUntil || BigInt(d.submitUntil) <= (await client.getBlock()).timestamp) {
+        d.submitUntil >= d.finalizeUntil || BigInt(d.submitUntil) <= timestamp) {
       throw new RequestFault(400, 'invalid-round-configuration');
     }
+    if (brief && (BigInt(d.submitUntil) < timestamp + day * 2n || BigInt(d.submitUntil) > timestamp + day * 30n ||
+        d.finalizeUntil - d.submitUntil < 3600 || BigInt(d.finalizeUntil - d.submitUntil) > day * 7n)) {
+      throw new RequestFault(400, 'draft-deadline-outside-market-policy');
+    }
+    const ruleInputs = [chainId, lower(factory), lower(token), d.package, d.packageDigest, d.publicDigest, packages[d.package].reward];
     const reward = packages[d.package].reward;
-    const rulesHash = sha(serialize(['agent-island-rules/v1', chainId, lower(factory), lower(token),
-      d.package, d.packageDigest, d.publicDigest, reward]));
+    const rulesHash = sha(serialize(brief ? ['agent-island-rules/v2', ...ruleInputs, brief] : ['agent-island-rules/v1', ...ruleInputs]));
     const draftId = sha(serialize(['agent-island-draft/v1', rulesHash, binding.wallet,
       lower(d.attestor), lower(d.evaluator), d.submitUntil, d.finalizeUntil]));
     const config = { draftId, rulesHash, creator: binding.wallet, attestor: lower(d.attestor), evaluator: lower(d.evaluator),
       reward, submitUntil: BigInt(d.submitUntil), finalizeUntil: BigInt(d.finalizeUntil) };
     const calldata = openingData(config);
     const digest = calldataDigest(calldata);
-    db.prepare('INSERT OR IGNORE INTO drafts VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-      .run(chainId, draftId, binding.identity_hash, d.package, d.packageDigest, d.publicDigest, rulesHash,
-        serialize(config), calldata, digest, now());
+    transaction(db, () => {
+      db.prepare('INSERT OR IGNORE INTO drafts VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+        .run(chainId, draftId, binding.identity_hash, d.package, d.packageDigest, d.publicDigest, rulesHash,
+          serialize(config), calldata, digest, now());
+      if (brief) db.prepare('INSERT OR IGNORE INTO draft_briefs VALUES(?,?,?)').run(chainId, draftId, brief);
+    });
     return reply.code(201).send({ draftId, rulesHash, packageDigest: d.packageDigest, publicDigest: d.publicDigest,
-      target: factory, token, calldata, configDigest: digest, reward: reward.toString() });
-  });
+      target: factory, token, calldata, configDigest: digest, reward: reward.toString(),
+      ...(brief ? { status: 'operator-review-pending', brief } : {}) });
+  }
+  app.post('/v1/drafts', (request, reply) => createDraft(authenticated(request), draftInput.parse(request.body), reply));
   app.get('/v1/drafts/:id', request => {
     const saved = draft(draftParam.parse(request.params).id);
     const config = JSON.parse(saved.config_json);
@@ -391,25 +431,64 @@ export function buildApp(settings: AppSettings) {
     }
   });
 
-  app.post('/v1/bounties/:escrow/artifacts', async request => {
-    const binding = authenticated(request);
-    const row = bounty(scope.parse(request.params).escrow);
+  async function accepting(row: Bounty) {
     if (!isolatedSubmission && !isolatedSepolia) throw new RequestFault(409, 'isolated-submissions-disabled');
-    if (isolatedSepolia && row.escrow !== lower(settings.sepoliaEscrow!)) throw new RequestFault(409, 'sepolia-round-not-authorized');
+    const saved = draft(row.draft_id);
+    const block = await client.getBlock();
+    if (block.timestamp >= BigInt(row.submit_until) ||
+        await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'state', blockNumber: block.number }) !== 0) {
+      throw new RequestFault(409, 'registration-closed');
+    }
+    if (isolatedSepolia) {
+      if (phase(row).status !== 'open' || !row.package_name || row.package_name !== saved.package_name) {
+        throw new RequestFault(409, 'sepolia-round-not-authorized');
+      }
+      try { await settings.validateSubmissionHost!(); }
+      catch { throw new RequestFault(503, 'isolated-runner-unavailable'); }
+      const [child, evaluator, signer, rulesHash, cutoff] = await Promise.all([
+        client.readContract({ address: factory, abi: factoryAbi, functionName: 'childOf', args: [row.draft_id], blockNumber: block.number }),
+        client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'evaluator', blockNumber: block.number }),
+        client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'attestor', blockNumber: block.number }),
+        client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'rulesHash', blockNumber: block.number }),
+        client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'submitUntil', blockNumber: block.number }),
+      ]);
+      if (!settings.evaluator || !attestor || !same(String(child), row.escrow) ||
+          !same(String(evaluator), settings.evaluator) || !same(String(signer), attestor) ||
+          !same(String(rulesHash), row.rules_hash) || String(cutoff) !== row.submit_until) {
+        throw new RequestFault(409, 'sepolia-round-not-authorized');
+      }
+    }
+    const locked = await graders.metadata(saved.package_name);
+    if (locked.packageDigest !== saved.package_digest || locked.publicDigest !== saved.public_digest) {
+      throw new RequestFault(409, 'grader-package-mismatch');
+    }
+    return block;
+  }
+
+  async function upload(request: FastifyRequest, binding: Binding) {
+    const row = bounty(scope.parse(request.params).escrow);
     const { bytes } = z.object({ bytes: z.string().max(87_384).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict().parse(request.body);
     const binary = Buffer.from(bytes, 'base64');
-    if (binary.toString('base64') !== bytes || binary.length > 65_536) throw new RequestFault(400, 'invalid-source-bytes');
+    if (binary.toString('base64') !== bytes || binary.length > agentLimits.uploadBytes) throw new RequestFault(400, 'invalid-source-bytes');
     try { new TextDecoder('utf-8', { fatal: true }).decode(binary); }
     catch { throw new RequestFault(400, 'invalid-source-bytes'); }
-    const saved = draft(row.draft_id);
-    await graders.metadata(saved.package_name);
+    await accepting(row);
+    if (isolatedSepolia) {
+      const count = db.prepare(`SELECT count(*) AS n FROM artifact_grants g
+        JOIN ens_snapshots s ON s.identity_hash=g.identity_hash WHERE g.chain_id=? AND g.escrow=? AND s.wallet=?`)
+        .get(chainId, row.escrow, binding.wallet);
+      if (Number(count?.n) >= agentLimits.uploadsPerWalletPerBounty &&
+          !db.prepare('SELECT 1 FROM artifact_grants WHERE chain_id=? AND escrow=? AND identity_hash=? AND hash=?')
+            .get(chainId, row.escrow, binding.identity_hash, sha(binary))) throw new RequestFault(429, 'bounty-upload-limit');
+    }
     const hash = await blobs.put(binary);
     transaction(db, () => {
       db.prepare('INSERT OR IGNORE INTO artifacts VALUES(?,?,?)').run(hash, binary.length, now());
       db.prepare('INSERT OR IGNORE INTO artifact_grants VALUES(?,?,?,?)').run(hash, binding.identity_hash, chainId, row.escrow);
     });
     return { hash, bytes: binary.length, registration: 'upload-only' };
-  });
+  }
+  app.post('/v1/bounties/:escrow/artifacts', request => upload(request, authenticated(request)));
 
   app.get('/v1/bounties/:escrow/artifacts/:hash', async (request, reply) => {
     const binding = authenticated(request);
@@ -420,11 +499,9 @@ export function buildApp(settings: AppSettings) {
     return reply.type('application/octet-stream').send(await blobs.get(hash));
   });
 
-  app.post('/v1/bounties/:escrow/entry-permit', async request => {
-    const binding = authenticated(request);
+  async function permitFor(request: FastifyRequest, binding: Binding) {
     const row = bounty(scope.parse(request.params).escrow);
-    if ((!isolatedSubmission && !isolatedSepolia) || !issueLocalPermit || !attestor) throw new RequestFault(409, 'isolated-submissions-disabled');
-    if (isolatedSepolia && row.escrow !== lower(settings.sepoliaEscrow!)) throw new RequestFault(409, 'sepolia-round-not-authorized');
+    if (!issueLocalPermit || !attestor) throw new RequestFault(409, 'isolated-submissions-disabled');
     const { sourceHash } = z.object({ sourceHash: hex32 }).strict().parse(request.body);
     if (!db.prepare('SELECT 1 FROM artifact_grants WHERE hash=? AND identity_hash=? AND chain_id=? AND escrow=?')
         .get(sourceHash, binding.identity_hash, chainId, row.escrow)) throw new RequestFault(404, 'artifact-not-found');
@@ -433,26 +510,39 @@ export function buildApp(settings: AppSettings) {
     if (!current || !same(current.wallet, binding.wallet) || current.chainId !== binding.chain_id) {
       throw new RequestFault(409, 'identity-changed');
     }
-    const timestamp = (await client.getBlock()).timestamp;
+    const block = await accepting(row);
+    const timestamp = block.timestamp;
     const submitUntil = BigInt(row.submit_until);
     const expiry = timestamp + BigInt(binding.expires_at - now());
     const expires = [timestamp + 300n, submitUntil, expiry].reduce((min, value) => value < min ? value : min);
     if (expires <= timestamp) throw new RequestFault(409, 'registration-closed');
-    if (isolatedSepolia) {
-      const evaluator = await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'evaluator' }) as Address;
-      if (!settings.evaluator || !same(evaluator, settings.evaluator) || same(evaluator, attestor) ||
-          await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'state' }) !== 0) {
-        throw new RequestFault(409, 'sepolia-round-not-authorized');
-      }
-    }
     const signer = await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'attestor' }) as Address;
     if (!same(signer, attestor)) throw new RequestFault(409, 'attestor-mismatch');
     const [revision] = await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'entries',
       args: [binding.wallet] }) as [bigint, Hex, Hex];
     const permit = { wallet: binding.wallet, identityHash: binding.identity_hash, sourceHash, revision: revision + 1n, deadline: expires };
     const signature = await issueLocalPermit(row.escrow, permit);
-    return JSON.parse(serialize({ domain: domain(chainId, row.escrow), types: entryTypes, permit, signature }));
-  });
+    const response = serialize({ domain: domain(chainId, row.escrow), types: entryTypes, permit, signature });
+    if (!isolatedSepolia) return JSON.parse(response);
+    return transaction(db, () => {
+      const key = [chainId, row.escrow, binding.wallet, permit.revision.toString()] as const;
+      const previous = db.prepare('SELECT * FROM market_permits WHERE chain_id=? AND escrow=? AND wallet=? AND revision=?').get(...key);
+      // The contract accepts permits through their deadline, inclusive.
+      if (previous && Number(previous.expires_at) >= Number(timestamp)) {
+        if (previous.source_hash !== sourceHash) throw new RequestFault(409, 'revision-permit-already-issued');
+        return JSON.parse(String(previous.response));
+      }
+      const existing = db.prepare('SELECT 1 FROM market_permits WHERE chain_id=? AND escrow=? AND wallet=?')
+        .get(chainId, row.escrow, binding.wallet);
+      const count = db.prepare('SELECT count(DISTINCT wallet) AS n FROM market_permits WHERE chain_id=? AND escrow=?')
+        .get(chainId, row.escrow);
+      if (!existing && Number(count?.n) >= agentLimits.walletsPerBounty) throw new RequestFault(429, 'bounty-participant-limit');
+      db.prepare('INSERT OR REPLACE INTO market_permits VALUES(?,?,?,?,?,?,?)')
+        .run(...key, sourceHash, Number(expires), response);
+      return JSON.parse(response);
+    });
+  }
+  app.post('/v1/bounties/:escrow/entry-permit', request => permitFor(request, authenticated(request)));
 
   app.post('/v1/messages', request => {
     const binding = authenticated(request);
@@ -490,6 +580,6 @@ export function buildApp(settings: AppSettings) {
   });
   app.get('/SKILL.md', async (_request, reply) => reply.type('text/markdown; charset=utf-8').send(
     islandSkill(origin, chainId, isolatedSubmission || isolatedSepolia ? 'enabled on an approved agent path' : 'disabled',
-      onboardingUrl)));
+      onboardingUrl, Boolean(settings.publicAgents))));
   return app;
 }

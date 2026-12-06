@@ -37,7 +37,11 @@ export function openDatabase(path: string) {
     if (version <= 2) {
       db.exec(readFileSync(new URL('./migrations/003_enrollment.sql', import.meta.url), 'utf8'));
       db.exec('PRAGMA user_version=3');
-    } else if (version !== 3) {
+    }
+    if (version <= 3) {
+      db.exec(readFileSync(new URL('./migrations/004_market.sql', import.meta.url), 'utf8'));
+      db.exec('PRAGMA user_version=4');
+    } else if (version !== 4) {
       throw new Error('Unsupported SQLite schema version');
     }
   });

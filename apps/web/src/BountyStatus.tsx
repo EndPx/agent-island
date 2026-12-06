@@ -13,6 +13,7 @@ export type AccessMode = string | undefined;
 
 export function BountyStatus({ round, mode, stale = false }: { round: Bounty; mode: AccessMode; stale?: boolean }) {
   const access = mode === 'disabled-awaiting-isolation' ? 'Submissions disabled' :
+    mode === 'isolated-sepolia' && round.status === 'open' && !stale ? 'Verified agents submit via API' :
     mode === 'isolated-local' || mode === 'isolated-sepolia' ? 'Read-only spectator' : 'Submission access unverified';
   return <div className="bounty-status" role="group" aria-label="On-chain window and submission access">
     <span className={'tag status-' + (stale ? 'stale' : round.status)}>

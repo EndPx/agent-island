@@ -15,9 +15,6 @@ if (!escrowInput || !process.env.DB_PATH || !process.env.GRADER_ROOT || !rpc || 
 }
 const escrow = getAddress(escrowInput);
 if (live) {
-  if (!process.env.SEPOLIA_ESCROW || !same(getAddress(process.env.SEPOLIA_ESCROW), escrow)) {
-    throw new Error('Sepolia settlement is restricted to the operator-selected escrow');
-  }
   await requireHostPreflight(process.env.G02_HOST_PREFLIGHT);
 }
 const client = createPublicClient({ chain: live ? sepolia : foundry, transport: http(rpc) });
@@ -29,11 +26,14 @@ try {
     { factory: Address; token: Address; treasury: Address } | undefined;
   if (!mount) throw new Error('Index the funded round first');
   const indexer = new Indexer(db, client, { ...mount, chainId, fromBlock: 0n, mode: 'governed', confirmations: 2 });
-    const blobs = new Blobs(process.env.BLOB_PATH ?? '.agent-island-data/blobs');
+  const blobs = new Blobs(process.env.BLOB_PATH ?? '.agent-island-data/blobs');
   const published = db.prepare('SELECT escrow FROM bounties WHERE chain_id=? AND escrow=?').get(chainId, escrow.toLowerCase());
   if (!published) throw new Error('Escrow is absent from the governed index');
+  const evaluator = await client.readContract({ address: escrow, abi: escrowAbi, functionName: 'evaluator' }) as Address;
+  if (live && (!process.env.EVALUATOR || !same(getAddress(process.env.EVALUATOR), evaluator))) {
+    throw new Error('Configured evaluator does not match the escrow');
+  }
   if (suppliedSignature === '--refund') {
-    const evaluator = getAddress(process.env.EVALUATOR ?? '');
     const data = encodeFunctionData({ abi: escrowAbi, functionName: 'refund' });
     await client.call({ account: evaluator, to: escrow, data });
     console.log(serialize({ chainId, to: escrow, value: '0', data, recipient: mount.treasury }));
@@ -44,10 +44,6 @@ try {
       console.log(serialize({ ...report.summary, verdict: null }));
     } else {
       const typed = { domain: domain(chainId, escrow), types: verdictTypes, primaryType: 'Verdict', message: report.verdict } as const;
-      const evaluator = await client.readContract({ address: escrow, abi: escrowAbi, functionName: 'evaluator' }) as Address;
-      if (live && (!process.env.EVALUATOR || !same(getAddress(process.env.EVALUATOR), evaluator))) {
-        throw new Error('Configured evaluator does not match the escrow');
-      }
       if (!suppliedSignature) {
         const types = { ...verdictTypes, EIP712Domain: [
           { name: 'name', type: 'string' }, { name: 'version', type: 'string' },
