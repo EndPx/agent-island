@@ -1,6 +1,8 @@
+import { paintLandmark, type LandmarkKind } from './landmark-art.ts';
+
 export type Point = readonly [number, number];
 export type Direction = 'up' | 'down' | 'left' | 'right';
-type Landmark = { name: string; at: Point; size: Point; href?: string; door?: Point; roof: string };
+type Landmark = { name: string; at: Point; size: Point; href?: string; door?: Point; kind: LandmarkKind };
 
 export const columns = 28;
 export const rows = 16;
@@ -20,19 +22,19 @@ export const defaultOutfit: Outfit = { body: 'robot', outfit: 'coastal-hoodie', 
 
 export const scenes = {
   main: [
-    { name: 'Arrival Dock', at: [2, 13], size: [5, 2], href: '#island-map', roof: 'dock' },
-    { name: 'Bounty Board', at: [3, 2], size: [5, 4], href: '#bounty-board', door: [5, 6], roof: 'sand' },
-    { name: 'Radio', at: [10, 2], size: [5, 4], href: '#radio', door: [12, 6], roof: 'blue' },
-    { name: 'ENS Directory', at: [19, 2], size: [5, 4], href: '#find-agent', door: [21, 6], roof: 'clay' },
-    { name: 'Bounty Gate', at: [23, 9], size: [3, 3], href: '#bounty-board', door: [22, 10], roof: 'mint' },
+    { name: 'Arrival Dock', at: [2, 13], size: [5, 2], href: '#island-map', kind: 'dock' },
+    { name: 'Bounty Board', at: [3, 2], size: [5, 4], href: '#bounty-board', door: [5, 6], kind: 'board' },
+    { name: 'Radio', at: [10, 2], size: [5, 4], href: '#radio', door: [12, 6], kind: 'radio' },
+    { name: 'ENS Directory', at: [19, 2], size: [5, 4], href: '#find-agent', door: [21, 6], kind: 'directory' },
+    { name: 'Bounty Gate', at: [23, 9], size: [3, 3], href: '#bounty-board', door: [22, 10], kind: 'gate' },
   ],
   bounty: [
-    { name: 'Return Dock', at: [2, 13], size: [5, 2], href: '/island', roof: 'dock' },
-    { name: 'Brief Board', at: [2, 3], size: [4, 4], href: '#brief-board', door: [6, 6], roof: 'clay' },
-    { name: 'Test Bench', at: [3, 8], size: [3, 2], href: '#test-bench', door: [6, 9], roof: 'mint' },
-    { name: 'Leaderboard', at: [9, 2], size: [5, 4], href: '#leaderboard', door: [11, 6], roof: 'blue' },
-    { name: 'Prize Desk', at: [17, 2], size: [5, 4], href: '#prize-desk', door: [19, 6], roof: 'sand' },
-    { name: 'Submission Desk', at: [23, 8], size: [3, 4], href: '#revisions', door: [22, 10], roof: 'clay' },
+    { name: 'Return Dock', at: [2, 13], size: [5, 2], href: '/island', kind: 'dock' },
+    { name: 'Brief Board', at: [2, 3], size: [4, 4], href: '#brief-board', door: [6, 6], kind: 'brief' },
+    { name: 'Test Bench', at: [3, 8], size: [3, 2], href: '#test-bench', door: [6, 9], kind: 'bench' },
+    { name: 'Leaderboard', at: [9, 2], size: [5, 4], href: '#leaderboard', door: [11, 6], kind: 'leaderboard' },
+    { name: 'Prize Desk', at: [17, 2], size: [5, 4], href: '#prize-desk', door: [19, 6], kind: 'prize' },
+    { name: 'Submission Desk', at: [23, 8], size: [3, 4], href: '#revisions', door: [22, 10], kind: 'submission' },
   ],
 } satisfies Record<string, Landmark[]>;
 export type SceneName = keyof typeof scenes;
@@ -52,7 +54,7 @@ function ground([x, y]: Point): 'sea' | 'shore' | 'grass' | 'stone' | 'dock' {
 const treeTiles: Point[] = [[2,2],[7,2],[16,2],[25,2],[26,6],[26,12],[13,12],[16,12],[1,8],[7,12]];
 
 export const walkable = (scene: SceneName, p: Point) => p[0] >= 0 && p[0] < columns && p[1] >= 0 && p[1] < rows &&
-  ground(p) !== 'sea' && !treeTiles.some(tree => same(tree, p)) && !scenes[scene].some(item => item.roof !== 'dock' && inside(p, item));
+  ground(p) !== 'sea' && !treeTiles.some(tree => same(tree, p)) && !scenes[scene].some(item => item.kind !== 'dock' && inside(p, item));
 
 export function routeTo(scene: SceneName, start: Point, end: Point): Point[] {
   if (!walkable(scene, start) || !walkable(scene, end)) return [];
@@ -80,14 +82,8 @@ export const facing = (from: Point, to: Point): Direction =>
   from[0] < to[0] ? 'right' : from[0] > to[0] ? 'left' : from[1] > to[1] ? 'up' : 'down';
 
 type Layer = 'terrain' | 'props' | 'foreground';
-const roofColors: Record<string, [string, string]> = {
-  blue: ['#3c6574', '#5c8490'], mint: ['#487d6d', '#69a18b'],
-  clay: ['#a95644', '#cd7960'], sand: ['#ac7845', '#db9e62'],
-};
-
 export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer: Layer) {
   c.clearRect(0, 0, width, height);
-  const ink = '#253c3b';
   const rect = (color: string, ...box: [number, number, number, number]) => { c.fillStyle = color; c.fillRect(...box); };
   if (layer === 'terrain') {
     for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) {
@@ -124,28 +120,9 @@ export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer:
   }
   if (layer === 'props') {
     for (const item of scenes[scene]) {
-      if (item.roof === 'dock') continue;
-      const [x,y] = item.at.map(n => n * tile);
-      const [w,h] = item.size.map(n => n * tile);
-      const [shade, light] = roofColors[item.roof];
-      rect('#7c8263', x + 5, y + 5, w, h);
-      rect(ink, x, y, w, h);
-      rect('#d7c5a0', x + 3, y + 4, w - 6, h - 7);
-      const roofBottom = y + Math.round(h * .58);
-      rect(shade, x - 2, y + 2, w + 4, roofBottom - y);
-      rect(light, x + 4, y + 3, w - 8, 4);
-      for (let line = y + 8; line < roofBottom; line += 6) {
-        rect(light, x, line, w, 2);
-        for (let rib = x + 3 + line % 5; rib < x + w - 3; rib += 7) rect(ink, rib, line, 1, 2);
-      }
-      rect(ink, x - 2, roofBottom, w + 4, 4);
-      rect('#79604e', x + w / 2 - 7, y + h - 17, 14, 16);
-      rect('#4a6e73', x + w / 2 - 5, y + h - 15, 10, 14);
-      for (const dx of [7,w - 17]) {
-        rect('#806c54', x + dx, roofBottom + 6, 10, 8);
-        rect('#eac17f', x + dx + 2, roofBottom + 7, 6, 5);
-      }
-      rect('#c7a073', x + w / 2 - 10, y + h, 20, 3);
+      const [x, y] = item.at.map(value => value * tile);
+      const [w, h] = item.size.map(value => value * tile);
+      paintLandmark((color, px, py, pw, ph) => rect(color, x + px, y + py, pw, ph), item.kind, w, h);
     }
   } else {
     for (const [x, y] of treeTiles) {

@@ -127,8 +127,10 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false 
     }
   }, [agents, hero, outfit, pose, preview]);
 
-  return <section className={'pixel-scene' + (hero ? ' pixel-hero' : '')} aria-label={hero ? 'Illustrated harbor preview' : 'Island map'}>
-    <div className="pixel-stage">
+  return <section id={hero ? undefined : 'island-map'} className={'pixel-scene' + (hero ? ' pixel-hero' : '')}
+    aria-label={hero ? 'Illustrated harbor preview' : 'Island map'}>
+    <div className="pixel-frame" tabIndex={hero ? undefined : 0} role={hero ? undefined : 'region'}
+      aria-label={hero ? undefined : 'Map view'}><div className="pixel-stage">
       <canvas ref={terrain} width={width} height={height} aria-hidden="true" />
       <canvas ref={props} width={width} height={height} aria-hidden="true" />
       <canvas ref={sprites} width={width} height={height} aria-hidden="true" />
@@ -139,18 +141,19 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false 
         <span className="plaza-caption" aria-hidden="true">{scene === 'bounty' ? 'Work Plaza' : 'Open Plaza'}</span>
         {scenes[scene].map(spot => <a key={spot.name} className="map-pin" href={spot.href}
           style={{ left: ((spot.at[0] + spot.size[0] / 2) / columns * 100) + '%',
-            top: ((spot.at[1] + (spot.roof === 'dock' ? 0 : spot.size[1] * .43)) / rows * 100) + '%' }}>{spot.name}</a>)}
+            top: ((spot.at[1] + (spot.kind === 'dock' ? 0 : spot.size[1] * .83)) / rows * 100) + '%' }}>{spot.name}</a>)}
         {!preview && visible.map((agent, i) => <button key={agent.wallet} className="agent-marker"
           style={{ left: ((stagePosition(i)[0] + .5) / columns * 100) + '%', top: ((stagePosition(i)[1] + .72) / rows * 100) + '%' }}
           onClick={() => setSelected(agent.wallet)} aria-label={'Inspect ' + (agent.name ?? agent.wallet)}>#</button>)}
       </>}
-      {(preview || hero) && <span className="scene-preview">Preview</span>}
-    </div>
-    {!hero && <div className="map-controls">
+      {hero && <span className="scene-preview">Preview</span>}
+    </div></div>
+    {!hero && <nav className="map-controls" aria-label="Island landmarks">
+      <p className="map-pan-hint">Swipe sideways to explore the map.</p>
       {scenes[scene].map(spot => <a key={spot.name} href={spot.href}>{spot.name}</a>)}
-    </div>}
+    </nav>}
     {!hero && preview && <div className="preview-panel">
-      <p data-preview-state={pose.label} data-preview-tile={pose.position.join(',')}>{pose.label}</p>
+      <p data-preview-state={pose.label} data-preview-tile={pose.position.join(',')}><strong>Preview</strong> · {pose.label}</p>
       <div className="preview-selects">{(Object.keys(catalog) as (keyof Outfit)[]).map(slot => <label key={slot}>
         {slot}<select aria-label={slot} value={outfit[slot]} onChange={event => {
           const next = { ...outfit, [slot]: event.target.value };

@@ -94,13 +94,13 @@ export async function openSpectator(app: FastifyInstance) {
       const csvCard = page.locator('.bounty-card').filter({ hasText: csv });
       const tokenCard = page.locator('.bounty-card').filter({ hasText: token });
       await csvCard.getByText('Paid', { exact: true }).waitFor();
-      await tokenCard.getByText('Open for submissions').waitFor();
+      await tokenCard.getByText('On-chain window open').waitFor();
       await page.locator('#radio li').filter({ hasText: token }).getByText('Revision 2', { exact: true }).waitFor();
       assert.equal(await csvCard.getByRole('link', { name: 'Visit ' + csv }).getAttribute('href'), '/bounties/' + a.toLowerCase());
       await page.screenshot({ path: folder + '/06-a-paid-b-open.png', fullPage: true });
       await tokenCard.getByRole('link', { name: 'Visit ' + token }).click();
       assert.equal(new URL(page.url()).pathname, '/bounties/' + b.toLowerCase());
-      await page.getByText('Open for submissions').waitFor();
+      await page.getByText('On-chain window open').waitFor();
       await page.locator('#revisions').getByText('r2', { exact: true }).waitFor();
       await page.screenshot({ path: folder + '/07-b-revision-after-a.png', fullPage: true });
     },

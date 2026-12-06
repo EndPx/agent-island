@@ -204,3 +204,9 @@
 @layer responsive {
   @media (max-width: 680px) { .mast-inner nav { flex-wrap: wrap; } }
 }
+@layer components {
+  .bounty-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+  .card-top .bounty-status { justify-content: flex-end; }
+  .round-copy > .bounty-status, .featured-bounty .bounty-status { margin-top: 6px; }
+  .submission-access { background: #eef0f4; border-color: #aeb8ca; color: #394d64; }
+}

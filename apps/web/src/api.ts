@@ -9,7 +9,7 @@ const atomic = z.string().regex(/^(0|[1-9][0-9]*)$/);
 const tick = z.number().int().nonnegative();
 const checkpoint = z.object({ chain_id: tick, block_number: tick, head: tick, observed_at: tick, chain_time: tick });
 const config = z.object({
-  chainId: tick, confirmations: tick.min(2), governance: z.string().optional(),
+  chainId: tick, confirmations: tick.min(2), governance: z.string().optional(), submissionMode: z.string().optional(),
   factory: z.string().optional(), token: z.string().optional(), treasury: z.string().optional(),
 });
 
@@ -71,7 +71,7 @@ export type Entry = z.infer<typeof entries>[number];
 export type RadioItem = z.infer<typeof feed>['items'][number];
 
 type Snapshot = {
-  island: z.infer<typeof island>; feed: RadioItem[]; confirmations: number;
+  island: z.infer<typeof island>; feed: RadioItem[]; confirmations: number; submissionMode?: string;
   round: { bounty: Bounty; entries: Entry[]; leaderboard: Leaderboard } | null;
 };
 
@@ -129,7 +129,7 @@ export function useSpectator(escrow: string | null, expected: ViewerNetwork) {
         const unique = new Map([...radio, ...batch.items].map(item => [item.seq, item]));
         radio = [...unique.values()].sort((a, b) => b.seq - a.seq).slice(0, 30);
         if (!signal.aborted) {
-          setSnapshot({ island: market, feed: radio, confirmations: network.confirmations, round });
+          setSnapshot({ island: market, feed: radio, confirmations: network.confirmations, submissionMode: network.submissionMode, round });
           setError(null);
         }
       } catch (cause) {
