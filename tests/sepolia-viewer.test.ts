@@ -8,6 +8,7 @@ import { build, preview } from 'vite';
 import { root, spectatorProxy } from '../apps/web/vite.config.ts';
 import { assertViewerNetwork, transactionEvidence, viewerNetwork } from '../apps/web/src/network.ts';
 import { verifyJoinPrompt, verifyLandmarks } from './spectator-navigation.ts';
+import viewerGateway from '../middleware.ts';
 
 const factory = '0x' + 'a'.repeat(40);
 const token = '0x' + 'b'.repeat(40);
@@ -20,6 +21,41 @@ const source = '0x' + '3'.repeat(64);
 const reportHash = '0x' + '4'.repeat(64);
 const fixtureEnv = { VITE_SEPOLIA_FACTORY: factory, VITE_SEPOLIA_TOKEN: token, VITE_SEPOLIA_TREASURY: treasury };
 const expected = viewerNetwork('sepolia', fixtureEnv);
+
+test('PASS_LOCAL: Vercel gateway only forwards public reads to the configured HTTPS origin', async t => {
+  const previous = process.env.STARFRUIT_VIEWER_ORIGIN;
+  t.after(() => {
+    if (previous === undefined) delete process.env.STARFRUIT_VIEWER_ORIGIN;
+    else process.env.STARFRUIT_VIEWER_ORIGIN = previous;
+  });
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('# Agent Island', { headers: { 'Content-Type': 'text/markdown', 'Set-Cookie': 'example=1' } }));
+  delete process.env.STARFRUIT_VIEWER_ORIGIN;
+  const request = new Request('https://agent-island.example.com/SKILL.md');
+  assert.equal((await viewerGateway(request)).status, 503);
+  process.env.STARFRUIT_VIEWER_ORIGIN = 'http://127.0.0.1:3000';
+  assert.equal((await viewerGateway(request)).status, 503);
+  assert.equal(fetch.mock.callCount(), 0);
+
+  process.env.STARFRUIT_VIEWER_ORIGIN = 'https://gateway.example.com';
+  const rejected = await viewerGateway(new Request('https://agent-island.example.com/v1/config', { method: 'POST' }));
+  assert.equal(rejected.status, 405);
+  assert.equal(rejected.headers.get('allow'), 'GET, HEAD');
+  assert.equal(fetch.mock.callCount(), 0);
+
+  const result = await viewerGateway(request);
+  assert.equal(result.status, 200);
+  assert.equal(await result.text(), '# Agent Island');
+  assert.equal(result.headers.get('content-type'), 'text/markdown');
+  assert.equal(result.headers.get('set-cookie'), null);
+  const [url, options] = fetch.mock.calls[0].arguments;
+  assert.equal(String(url), 'https://gateway.example.com/SKILL.md');
+  assert.equal(options?.method, 'GET');
+  assert.equal(options?.redirect, 'error');
+  await viewerGateway(new Request('https://agent-island.example.com/v1/feed?after=2', { method: 'HEAD' }));
+  assert.equal(String(fetch.mock.calls[1].arguments[0]), 'https://gateway.example.com/v1/feed?after=2');
+  assert.equal(fetch.mock.calls[1].arguments[1]?.method, 'HEAD');
+});
 
 test('PASS_LOCAL: explicit viewer profiles and Sepolia-shaped configuration checks', () => {
   const anvil = viewerNetwork('anvil', {});

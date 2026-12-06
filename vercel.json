@@ -1,0 +1,10 @@
+{
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build:web:sepolia",
+  "outputDirectory": "apps/web/dist/sepolia",
+  "rewrites": [
+    { "source": "/island", "destination": "/index.html" },
+    { "source": "/bounties/:escrow", "destination": "/index.html" }
+  ]
+}

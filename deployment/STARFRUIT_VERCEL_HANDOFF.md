@@ -32,7 +32,7 @@ Two owner decisions are needed before publication:
 1. Confirm the landing and top-down spectator preview as the production design.
 2. Provide or approve a public HTTPS ingress that forwards to the box's read-only gateway on port 3180. Prized's installed ports command currently supports member-only links. A member-only link cannot be the upstream for an incognito public deployment. Keep port 3000 private and verify the public ingress rejects POST.
 
-After approval, set the verified upstream as `STARFRUIT_VIEWER_ORIGIN` in Vercel's Production environment and start the deployment of the tested `main` commit. The config rejects a missing upstream and unsafe URL shapes. API and `/SKILL.md` rewrites have priority over the `/island` and `/bounties/:escrow` SPA routes. Once a production domain is assigned, set the backend `API_ORIGIN` to that exact public site origin. That value must match the hosted skill and the future SIWE challenge origin.
+After approval, set the verified upstream as `STARFRUIT_VIEWER_ORIGIN` in Vercel's Production environment and start the deployment of the tested `main` commit. Routing Middleware reads the upstream at request time for `/v1` and `/SKILL.md`, returns 405 for methods other than GET and HEAD, and fails closed if the HTTPS origin is missing or invalid. Static rewrites serve the viewer at `/island` and `/bounties/:escrow`. Once a production domain is assigned, set the backend `API_ORIGIN` to that exact public site origin. That value must match the hosted skill and the future SIWE challenge origin.
 
 ```powershell
 $env:VIEWER_SMOKE_URL = 'https://<verified-production-host>/'
