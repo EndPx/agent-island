@@ -123,8 +123,11 @@ export class Graders {
   }
 
   async gradeRegistered(name: PackageName, snapshot: Snapshot) {
-    if (!this.isolatedLocal || process.platform !== 'win32') {
-      throw new Error('Local isolated runner is unavailable. Run the backend on Windows with WSL Ubuntu.');
+    if (!this.isolatedLocal || (process.platform !== 'win32' && process.platform !== 'linux')) {
+      throw new Error('Isolated runner is unavailable');
+    }
+    if (process.platform === 'linux' && process.getuid?.() !== 0) {
+      throw new Error('Run the Linux grading operator with permission to delegate G02 cgroups');
     }
     const requests = join(project, '.local', 'g02-requests');
     await mkdir(requests, { recursive: true });
@@ -134,12 +137,14 @@ export class Graders {
     try {
       await writeFile(request, bytes, { mode: 0o600, flag: 'wx' });
       const { SystemRoot, WINDIR } = process.env;
-      const program = join(SystemRoot ?? 'C:\Windows', 'System32', 'wsl.exe');
-      const args = ['-d', 'Ubuntu', '-u', 'root', '-e', '/usr/bin/env', '-i', 'PATH=/usr/bin:/bin',
-        '/bin/bash', wslPath(join(project, 'g02', 'linux-replay.sh')),
-        '--registered', wslPath(request), wslPath(this.root)];
+      const launcher = join(project, 'g02', 'linux-replay.sh');
+      const linux = process.platform === 'linux';
+      const program = linux ? '/bin/bash' : join(SystemRoot ?? 'C:\Windows', 'System32', 'wsl.exe');
+      const args = linux ? [launcher, '--registered', request, this.root] :
+        ['-d', 'Ubuntu', '-u', 'root', '-e', '/usr/bin/env', '-i', 'PATH=/usr/bin:/bin',
+          '/bin/bash', wslPath(launcher), '--registered', wslPath(request), wslPath(this.root)];
       const { stdout } = await run(program, args, {
-        cwd: project, env: { SystemRoot, WINDIR }, timeout: 300_000, maxBuffer: 2_000_000, windowsHide: true,
+        cwd: project, env: { SystemRoot, WINDIR, PATH: '/usr/bin:/bin', G02_RUN_USER: process.env.G02_RUN_USER }, timeout: 300_000, maxBuffer: 2_000_000, windowsHide: true,
       });
       const proof = JSON.parse(stdout) as {
         status: string; mode: string; requestSha256: string;

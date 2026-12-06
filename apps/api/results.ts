@@ -7,12 +7,14 @@ import { Blobs, now } from './storage.ts';
 
 type EntryRow = { wallet: Address; source_hash: Hex; identity_hash: Hex; revision: string; block_number: number; tx_index: number; log_index: number };
 
-export async function isolatedReport(db: DatabaseSync, indexer: Indexer, graders: Graders, blobs: Blobs, address: Address) {
+export async function isolatedReport(db: DatabaseSync, indexer: Indexer, graders: Graders, blobs: Blobs, address: Address, sepoliaActivated = false) {
   const escrow = lower(address);
   const { client, cfg } = indexer;
   const { chainId } = cfg;
-  if (chainId !== 31337 || !isLoopbackAnvil(client.transport.url) || await client.getChainId() !== 31337) {
-    throw new Error('Isolated grading is available only on loopback Anvil');
+  const enabled = chainId === 31337 && isLoopbackAnvil(client.transport.url) ||
+    chainId === 11155111 && cfg.mode === 'governed' && sepoliaActivated;
+  if (!enabled || await client.getChainId() !== chainId) {
+    throw new Error('Isolated grading is unavailable on this network');
   }
   if (!graders.isolatedLocal) throw new Error('Local isolated runner is unavailable');
   const bounty = db.prepare(`SELECT b.*,d.package_name FROM bounties b
@@ -64,7 +66,7 @@ export async function isolatedReport(db: DatabaseSync, indexer: Indexer, graders
   if (!/^0x[a-f0-9]{64}$/.test(reportHash)) throw new Error('Malformed grader report hash');
   const leaderboard = report.leaderboard.map(summarize);
   const disqualified = report.disqualified.map(summarize);
-  const summary = { status: report.status, reportHash, verifiedRunners: 'isolated-local-replay', leaderboard, disqualified };
+  const summary = { status: report.status, reportHash, verifiedRunners: chainId === 31337 ? 'isolated-local-replay' : 'isolated-host-replay', leaderboard, disqualified };
   const winner = report.winner;
   const registered = winner && rows.find(row => row.wallet === lower(winner.wallet) &&
     row.block_number === winner.position.blockNumber && row.tx_index === winner.position.transactionIndex &&

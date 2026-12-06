@@ -175,6 +175,7 @@ async function main() {
   }
   const summary = {
     status: limitsOnly ? 'LIMITS_ONLY' : 'PASS_LOCAL', mode, requestSha256: snapshots[0].requestSha256,
+    hostBootId: (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim(),
     evidenceDir,
     runtime: snapshots[0].runtime,
     manifests: snapshots[0].manifests,

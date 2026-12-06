@@ -28,6 +28,7 @@ type Attestation = { wallet: Address; identityHash: Hex; sourceHash: Hex; revisi
 export type AppSettings = {
   db: DatabaseSync; indexer: Indexer; blobs: Blobs; graders: Graders; identity: IdentityProvider;
   origin: URL; reviewer?: Address; treasuryRequester?: Address; evaluator?: Address; attestor?: Address;
+  sepoliaEscrow?: Address;
   issueLocalPermit?: (escrow: Address, permit: Attestation) => Promise<Hex>;
 };
 
@@ -37,6 +38,8 @@ export function buildApp(settings: AppSettings) {
   const { chainId, factory, treasury, token } = cfg;
   const isolatedSubmission = chainId === 31337 && isLoopbackAnvil(client.transport.url) &&
     graders.isolatedLocal && Boolean(issueLocalPermit);
+  const isolatedSepolia = chainId === 11155111 && cfg.mode === 'governed' && identity.chainId === chainId &&
+    Boolean(settings.sepoliaEscrow && issueLocalPermit && attestor && settings.evaluator);
   const app = Fastify({ bodyLimit: 128 * 1024, trustProxy: false });
   const auth = new Auth(db, identity, origin);
   const authenticated = (request: FastifyRequest) => auth.binding(request.headers.authorization);
@@ -100,7 +103,7 @@ export function buildApp(settings: AppSettings) {
 
   app.get('/v1/config', () => ({
     chainId, factory, token, treasury, confirmations: cfg.confirmations, governance: cfg.mode,
-    submissionMode: isolatedSubmission ? 'isolated-local' : 'disabled-awaiting-isolation',
+    submissionMode: isolatedSubmission ? 'isolated-local' : isolatedSepolia ? 'isolated-sepolia' : 'disabled-awaiting-isolation',
     indexer: indexer.status() ?? null,
   }));
   app.get('/v1/island', () => ({
@@ -375,7 +378,8 @@ export function buildApp(settings: AppSettings) {
   app.post('/v1/bounties/:escrow/artifacts', async request => {
     const binding = authenticated(request);
     const row = bounty(scope.parse(request.params).escrow);
-    if (!isolatedSubmission) throw new RequestFault(409, 'isolated-submissions-disabled');
+    if (!isolatedSubmission && !isolatedSepolia) throw new RequestFault(409, 'isolated-submissions-disabled');
+    if (isolatedSepolia && row.escrow !== lower(settings.sepoliaEscrow!)) throw new RequestFault(409, 'sepolia-round-not-authorized');
     const { bytes } = z.object({ bytes: z.string().max(87_384).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict().parse(request.body);
     const binary = Buffer.from(bytes, 'base64');
     if (binary.toString('base64') !== bytes || binary.length > 65_536) throw new RequestFault(400, 'invalid-source-bytes');
@@ -403,7 +407,8 @@ export function buildApp(settings: AppSettings) {
   app.post('/v1/bounties/:escrow/entry-permit', async request => {
     const binding = authenticated(request);
     const row = bounty(scope.parse(request.params).escrow);
-    if (!isolatedSubmission || !issueLocalPermit || !attestor) throw new RequestFault(409, 'isolated-submissions-disabled');
+    if ((!isolatedSubmission && !isolatedSepolia) || !issueLocalPermit || !attestor) throw new RequestFault(409, 'isolated-submissions-disabled');
+    if (isolatedSepolia && row.escrow !== lower(settings.sepoliaEscrow!)) throw new RequestFault(409, 'sepolia-round-not-authorized');
     const { sourceHash } = z.object({ sourceHash: hex32 }).strict().parse(request.body);
     if (!db.prepare('SELECT 1 FROM artifact_grants WHERE hash=? AND identity_hash=? AND chain_id=? AND escrow=?')
         .get(sourceHash, binding.identity_hash, chainId, row.escrow)) throw new RequestFault(404, 'artifact-not-found');
@@ -417,6 +422,13 @@ export function buildApp(settings: AppSettings) {
     const expiry = timestamp + BigInt(binding.expires_at - now());
     const expires = [timestamp + 300n, submitUntil, expiry].reduce((min, value) => value < min ? value : min);
     if (expires <= timestamp) throw new RequestFault(409, 'registration-closed');
+    if (isolatedSepolia) {
+      const evaluator = await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'evaluator' }) as Address;
+      if (!settings.evaluator || !same(evaluator, settings.evaluator) || same(evaluator, attestor) ||
+          await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'state' }) !== 0) {
+        throw new RequestFault(409, 'sepolia-round-not-authorized');
+      }
+    }
     const signer = await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'attestor' }) as Address;
     if (!same(signer, attestor)) throw new RequestFault(409, 'attestor-mismatch');
     const [revision] = await client.readContract({ address: row.escrow, abi: escrowAbi, functionName: 'entries',
