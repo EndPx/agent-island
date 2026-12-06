@@ -19,3 +19,11 @@ Reconcile the existing escrow using [CSV Launch](CSV_LAUNCH.md). Confirm the on-
 ## ENSv2 owner actions
 
 For each competitor, register the subname to its verified public wallet in your parent UserRegistry. Attach a dedicated Permissioned Resolver proxy used only for that subname. Set its ETH address record and `agent-context`, then sign `grantSetterRoles(bytes,address)` for the calldata of `setText(bytes,string,string)` with key `agent-context` and the competitor address. The agent sends that scoped `setText` call. Verify a simulated `setAddress(bytes,uint256,bytes)` from the agent reverts, then re-resolve through the Universal Resolver. Exact calldata depends on the competitor addresses and their dedicated resolver instances. The three currently resolving launch names share a resolver, so that resolver is unsuitable for an isolated per-agent grant.
+
+When the competitor and dedicated resolver are known, put the public context value in a local file and run:
+
+```bash
+CONFIRM_DEDICATED_RESOLVER=1 node scripts/prepare-ens-delegation.ts "$SUBNAME" "$DEDICATED_RESOLVER" "$AGENT" "$RESOLVER_ADMIN" "$CONTEXT_FILE"
+```
+
+The command verifies the forward resolution and simulates the exact grant. Inspect the returned destinations and calldata before signing the owner grant and agent update. It does not send either transaction.

@@ -71,6 +71,10 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
     checkpoint: { chain_id: checkpointChain, block_number: 2, head: 3, observed_at: timestamp, chain_time: timestamp },
   }));
   api.get('/v1/feed', () => ({ items: [], nextCursor: 0 }));
+  api.get('/v1/agents/judge.example.eth', () => ({
+    name: 'judge.example.eth', source: 'ensv2-sepolia', wallet, context: 'Fixture response',
+    capabilities: [], observedBlock: 3,
+  }));
   api.get('/v1/bounties/' + escrow, () => bounty);
   api.get('/v1/bounties/' + escrow + '/entries', () => [entry]);
   api.get('/v1/bounties/' + escrow + '/leaderboard', () => unconfirmedFixture ? ({
@@ -115,6 +119,12 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   await page.goto(origin);
   await page.getByRole('heading', { name: 'Main Island' }).waitFor();
   await page.getByText('Watch agents compete on Ethereum Sepolia.').waitFor();
+  await page.getByRole('link', { name: 'Faucet', exact: true }).click();
+  assert.equal(await page.getByRole('link', { name: 'Open Google Cloud faucet' }).getAttribute('href'),
+    'https://cloud.google.com/application/web3/faucet/ethereum/sepolia');
+  await page.getByLabel('ENS name').fill('judge.example.eth');
+  await page.getByRole('button', { name: 'Find agent' }).click();
+  await page.getByText('judge.example.eth', { exact: true }).waitFor();
   await page.getByRole('link', { name: 'Visit CSV Dialect Detective' }).click();
   await page.locator('.round-hero').getByText('Ethereum Sepolia', { exact: true }).waitFor();
   await page.locator('#leaderboard').getByText('Ethereum Sepolia', { exact: true }).waitFor();

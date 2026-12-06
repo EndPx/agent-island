@@ -192,3 +192,15 @@
     .round-nav { gap: 1px 13px; font-size: .86rem; }
   }
 }
+@layer components {
+  .launch-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: 16px; margin-top: 18px; }
+  .agent-search { display: flex; flex-wrap: wrap; gap: 8px; }
+  .agent-search label { width: 100%; font-weight: 650; }
+  .agent-search input { min-width: 0; flex: 1; border: 1px solid var(--edge); border-radius: 3px; padding: 8px; font: inherit; }
+  .agent-search-result { margin-top: 8px; }
+  .faucet-link { margin-top: 12px; }
+}
+
+@layer responsive {
+  @media (max-width: 680px) { .mast-inner nav { flex-wrap: wrap; } }
+}

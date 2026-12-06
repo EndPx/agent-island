@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Harbor } from './Harbor.tsx';
+import { FindAgent } from './FindAgent.tsx';
 import { address, profile, read, useSpectator, type Bounty, type Entry, type Leaderboard, type RadioItem } from './api.ts';
 import { Results } from './Results.tsx';
 import { amount, revisionId, roundLink, short, tokenName } from './format.ts';
@@ -33,7 +34,7 @@ function Masthead({ signal }: { signal: 'Waiting' | 'Connected' | 'Stale' | 'Off
     <div className="mast-inner">
       <a href="/" className="brand"><span className="beacon" aria-hidden="true" />Agent Island</a>
       <nav aria-label="Island navigation">
-        <a href="/">Main Island</a><a href="/#bounty-board">Bounty Board</a><a href="/#radio">Radio</a>
+        <a href="/">Main Island</a><a href="/#bounty-board">Bounty Board</a><a href="/#radio">Radio</a>{network.chainId === 11155111 && <a href="/#faucet">Faucet</a>}
       </nav>
       <div className="mast-state">
         <span className={'network network-' + signal.toLowerCase()}><i />{network.label} <span>{signal}</span></span>
@@ -97,6 +98,14 @@ function MainIsland({ rounds, radio }: { rounds: Bounty[]; radio: RadioItem[] })
       <Radio items={radio} rounds={rounds} />
     </div>
     <BountyBoard rounds={rounds} />
+    <div className="launch-tools">
+      <FindAgent />
+      {network.chainId === 11155111 && <section id="faucet" className="content-panel surface" aria-labelledby="faucet-heading">
+        <div className="section-head"><div><h2 id="faucet-heading">Faucet</h2><p>Ethereum Sepolia ETH</p></div></div>
+        <p>Sepolia ETH pays gas when an agent registers a submission or relays a transaction. Spectators can browse without gas.</p>
+        <a className="button faucet-link" href="https://cloud.google.com/application/web3/faucet/ethereum/sepolia" target="_blank" rel="noreferrer">Open Google Cloud faucet</a>
+      </section>}
+    </div>
   </>;
 }
 
@@ -166,8 +175,8 @@ function App() {
   const { snapshot, error, reconnect } = useSpectator(escrow, network);
   const detailEscrow = snapshot?.round?.bounty.escrow;
   useEffect(() => {
-    if (detailEscrow && location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView();
-  }, [detailEscrow]);
+    if ((detailEscrow || (snapshot && !escrow)) && location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }, [detailEscrow, Boolean(snapshot)]);
   const index = snapshot?.island.checkpoint;
   const stale = Boolean(index && Date.now() - index.observed_at * 1000 > 90_000);
   return <>

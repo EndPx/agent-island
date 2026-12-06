@@ -15,3 +15,11 @@ The rulebook and public cards are tracked. Evaluator inputs and salts, credentia
 Run `npm run web` with the local API running. See the [spectator runbook](apps/web/README.md) for the live Anvil browser test and screenshots.
 
 See the [Sepolia viewer handoff](deployment/SEPOLIA_VIEWER_HANDOFF.md) for the read-only deployment configuration and live smoke checklist.
+
+## Sepolia launch
+
+The existing CSV Dialect Detective escrow was opened and funded through ParticleCS operation 9. See the [public receipts and reconciliation command](deployment/CSV_LAUNCH.md), [operator runbook](deployment/CSV_OPERATOR.md), and [HTTPS viewer handoff](deployment/SEPOLIA_VIEWER_HANDOFF.md).
+
+The API indexes canonical governance, escrow, entry, and settlement evidence into SQLite and serves it to the Vite read-only viewer by REST. G02 executes registered sources in Linux isolation with two independent runs. The Evaluator authorizes exact verdicts separately, and only verified settlement evidence updates paid status.
+
+For review, see the [three-minute walkthrough](deployment/SUBMISSION_WALKTHROUGH.md) and [builder feedback](FEEDBACK.md). The prepared Sepolia-backed viewer was verified over a local origin. Public HTTPS, competitor registrations, and payout evidence are pending.
