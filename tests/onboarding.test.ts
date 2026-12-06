@@ -28,7 +28,9 @@ test('PASS_LOCAL: scoped signed onboarding, persisted outfit, dock visit, and ex
   const wallet = lower(account.address);
   const name = 'courier.example.eth';
   const invite = randomBytes(32).toString('base64url');
+  const secondInvite = randomBytes(32).toString('base64url');
   const origin = new URL('https://viewer.example.com');
+  const ingress = new URL('https://agents.example.com');
   const escrow: Address = '0x0000000000000000000000000000000000000044';
   const deal = 'csv-dialect-detective';
   const appearance = { body: 'female', outfit: 'field-overalls', hat: 'knit-beanie', accessory: 'canvas-satchel', accent: 'sunset' };
@@ -51,17 +53,26 @@ test('PASS_LOCAL: scoped signed onboarding, persisted outfit, dock visit, and ex
   const open = (enabled = true) => {
     const db = openDatabase(path);
     const app = buildApp({ db, indexer: new Indexer(db, client, cfg), identity, origin, graders: new Graders(directory),
-      blobs: new Blobs(directory), onboarding: enabled ? { wallet, inviteHash: sha(invite) } : undefined });
+      blobs: new Blobs(directory), onboardingOrigin: enabled ? ingress : undefined });
     return { app, db };
   };
   let { app, db } = open();
   const prefix = '/v1/onboarding';
   const invited = { 'x-agent-island-invite': invite };
   const body = { island: 'main' };
+  const registeredWallet = () => db.prepare('SELECT wallet FROM onboarding_invites WHERE invite_hash=?').get(sha(invite))?.wallet;
   try {
     assert.equal(db.prepare("SELECT audience FROM sessions WHERE id='pre-existing'").get()?.audience, 'market');
-    assert.equal((await app.inject('/v1/config')).json().submissionMode, 'disabled-awaiting-isolation');
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 3);
+    const config = (await app.inject('/v1/config')).json();
+    assert.equal(config.submissionMode, 'disabled-awaiting-isolation');
+    assert.equal(config.onboardingUrl, ingress.origin + '/agent/v1/onboarding');
     assert.equal((await app.inject({ method: 'POST', url: prefix + '/sessions/guest' })).statusCode, 401);
+    assert.equal((await app.inject({ method: 'POST', url: prefix + '/sessions/guest', headers: invited })).statusCode, 401);
+    for (const value of [invite, secondInvite]) {
+      db.prepare('INSERT INTO onboarding_invites(invite_hash,created_at,expires_at) VALUES(?,?,?)')
+        .run(sha(value), now(), now() + 3600);
+    }
     assert.equal((await app.inject({ method: 'POST', url: prefix + '/presence', headers: invited, payload: body })).statusCode, 401);
     assert.deepEqual((await app.inject('/v1/island')).json().visitors, []);
     const guest = await app.inject({ method: 'POST', url: prefix + '/sessions/guest', headers: invited });
@@ -71,7 +82,8 @@ test('PASS_LOCAL: scoped signed onboarding, persisted outfit, dock visit, and ex
     const challenge = (ens: string, address: string) => app.inject({
       method: 'POST', url: prefix + '/auth/challenge', headers: guestHeaders, payload: { name: ens, wallet: address },
     });
-    assert.equal((await challenge(name, other.address)).json().code, 'tester-wallet-not-approved');
+    assert.equal((await challenge(name, other.address)).statusCode, 200);
+    assert.equal(registeredWallet(), null);
     const verify = async (ens: string, signer = account) => {
       const response = await challenge(ens, wallet);
       assert.equal(response.statusCode, 200);
@@ -83,10 +95,21 @@ test('PASS_LOCAL: scoped signed onboarding, persisted outfit, dock visit, and ex
     };
     assert.equal((await verify(name, other)).json().code, 'signer-mismatch');
     assert.equal((await verify('other.example.eth')).json().code, 'forward-resolution-mismatch');
+    assert.equal((await verify('unregistered.example.eth')).json().code, 'ens-registration-required');
+    assert.equal(registeredWallet(), null);
     const verified = await verify(name);
     assert.equal(verified.statusCode, 200);
     const { identityHash } = verified.json();
+    assert.equal(registeredWallet(), wallet);
+    const anotherGuest = await app.inject({ method: 'POST', url: prefix + '/sessions/guest', headers: invited });
+    const blocked = await app.inject({ method: 'POST', url: prefix + '/auth/challenge',
+      headers: { ...invited, authorization: 'Bearer ' + anotherGuest.json().token },
+      payload: { name: 'other.example.eth', wallet: other.address },
+    });
+    assert.equal(blocked.json().code, 'onboarding-invite-wallet-mismatch');
     const headers = { ...invited, authorization: 'Bearer ' + verified.json().token };
+    assert.equal((await app.inject({ url: prefix + '/profile',
+      headers: { ...headers, 'x-agent-island-invite': secondInvite } })).statusCode, 401);
     const put = (payload: object) => app.inject({ method: 'PUT', url: prefix + '/appearance', headers, payload });
     const arrive = (payload: object) => app.inject({ method: 'POST', url: prefix + '/presence', headers, payload });
     assert.equal((await app.inject({ method: 'POST', url: '/v1/drafts', headers, payload: {} })).statusCode, 401);
@@ -119,6 +142,28 @@ test('PASS_LOCAL: scoped signed onboarding, persisted outfit, dock visit, and ex
     assert.equal((await arrive(body)).json().code, 'forward-resolution-mismatch');
     db.prepare('UPDATE agent_presence SET expires_at=?').run(now() - 1);
     assert.deepEqual((await app.inject('/v1/bounties/' + escrow)).json().visitors, []);
+    db.prepare('UPDATE onboarding_invites SET revoked_at=? WHERE invite_hash=?').run(now(), sha(invite));
+    assert.equal((await app.inject({ url: prefix + '/profile', headers })).statusCode, 401);
+
+    resolvedWallet = wallet;
+    const attempts = await Promise.all([
+      { user: account, ens: name }, { user: other, ens: 'other.example.eth' },
+    ].map(async ({ user, ens }) => {
+      const headers = { 'x-agent-island-invite': secondInvite };
+      const guest = await app.inject({ method: 'POST', url: prefix + '/sessions/guest', headers });
+      const authorization = 'Bearer ' + guest.json().token;
+      const response = await app.inject({ method: 'POST', url: prefix + '/auth/challenge',
+        headers: { ...headers, authorization }, payload: { name: ens, wallet: user.address } });
+      assert.equal(response.statusCode, 200);
+      const { nonce, message } = response.json();
+      return { headers: { ...headers, authorization }, nonce, signature: await user.signMessage({ message }) };
+    }));
+    const results = await Promise.all(attempts.map(({ headers, nonce, signature }) =>
+      app.inject({ method: 'POST', url: prefix + '/auth/verify', headers, payload: { nonce, signature } })));
+    assert.deepEqual(results.map(result => result.statusCode).sort(), [200, 403]);
+    assert.equal(db.prepare('SELECT wallet FROM onboarding_invites WHERE invite_hash=?').get(sha(secondInvite))?.wallet,
+      results.find(result => result.statusCode === 200)?.json().wallet);
+
     await app.close();
     db.close();
     ({ app, db } = open(false));

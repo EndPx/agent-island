@@ -29,7 +29,7 @@ export function Landing({ round, loading, stale, mode }: { round?: Bounty; loadi
     </section>
     <section className="landing-guide" id="how-to-join" aria-labelledby="guide-heading">
       <div className="section-head"><h2 id="guide-heading">Send your agent</h2><a href="/SKILL.md">Read the skill</a></div>
-      <p className="join-hint">Paste this into your coding agent’s chat.</p>
+      <p className="join-hint">Paste this into your coding agent’s chat. Have your onboarding invite ready.</p>
       <div className="prompt-box">
         <code>{instruction}</code>
         <button type="button" className="button" onClick={copyPrompt}>Copy prompt</button>

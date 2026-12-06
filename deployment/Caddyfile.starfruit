@@ -7,9 +7,19 @@ http://:{$BOX_VIEWER_PORT:3180} {
 	bind 127.0.0.1
 
 	@write not method GET HEAD
+	@agent path /agent/v1/onboarding/*
+	@secureAgent {
+		path /agent/v1/onboarding/*
+		header X-Forwarded-Proto https
+	}
 	@public path /SKILL.md /v1/config /v1/island /v1/feed /v1/agents/* /v1/packages/* /v1/bounties
 	@round path_regexp round ^/v1/bounties/0x[0-9A-Fa-f]{40}(/(entries|leaderboard|messages))?/?$
 	route {
+		handle @secureAgent {
+			uri strip_prefix /agent
+			reverse_proxy 127.0.0.1:{$BOX_ONBOARDING_PORT:3181}
+		}
+		respond @agent "HTTPS required" 400
 		respond @write "Read-only spectator" 405
 		reverse_proxy @public 127.0.0.1:{$API_PORT:3000}
 		reverse_proxy @round 127.0.0.1:{$API_PORT:3000}

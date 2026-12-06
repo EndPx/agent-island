@@ -11,7 +11,7 @@ import { calldataDigest, domain, entryTypes, escrowAbi, lower, openingData, same
 import { Auth, RequestFault } from './auth.ts';
 import { Indexer } from './indexer.ts';
 import { islandSkill } from './island-skill.ts';
-import { registerOnboarding, visitors, type OnboardingSettings } from './onboarding.ts';
+import { registerOnboarding, visitors } from './onboarding.ts';
 import { Blobs, feed, now, transaction } from './storage.ts';
 
 const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(hex => hex.toLowerCase() as Hex);
@@ -31,7 +31,7 @@ export type AppSettings = {
   db: DatabaseSync; indexer: Indexer; blobs: Blobs; graders: Graders; identity: IdentityProvider;
   origin: URL; reviewer?: Address; treasuryRequester?: Address; evaluator?: Address; attestor?: Address;
   sepoliaEscrow?: Address;
-  onboarding?: OnboardingSettings;
+  onboardingOrigin?: URL;
   issueLocalPermit?: (escrow: Address, permit: Attestation) => Promise<Hex>;
 };
 
@@ -43,7 +43,8 @@ export function buildApp(settings: AppSettings) {
     graders.isolatedLocal && Boolean(issueLocalPermit);
   const isolatedSepolia = chainId === 11155111 && cfg.mode === 'governed' && identity.chainId === chainId &&
     Boolean(settings.sepoliaEscrow && issueLocalPermit && attestor && settings.evaluator);
-  if (settings.onboarding && (chainId !== 11155111 || identity.chainId !== chainId || isolatedSepolia)) {
+  const onboardingUrl = settings.onboardingOrigin && new URL('/agent/v1/onboarding', settings.onboardingOrigin);
+  if (settings.onboardingOrigin && (chainId !== 11155111 || identity.chainId !== chainId || isolatedSepolia)) {
     throw new Error('Onboarding requires Sepolia with submissions disabled');
   }
   const app = Fastify({ bodyLimit: 128 * 1024, trustProxy: false });
@@ -63,7 +64,7 @@ export function buildApp(settings: AppSettings) {
     if (!saved) throw new RequestFault(404, 'bounty-not-found');
     return saved;
   }
-  registerOnboarding(app, db, identity, origin, settings.onboarding, escrow =>
+  registerOnboarding(app, db, identity, origin, Boolean(settings.onboardingOrigin), escrow =>
     db.prepare(publicBounties + " WHERE b.chain_id=? AND b.escrow=? AND d.package_name='csv-dialect-detective'")
       .get(chainId, escrow) !== undefined);
   function phase(row: Bounty) {
@@ -113,7 +114,8 @@ export function buildApp(settings: AppSettings) {
   app.get('/v1/config', () => ({
     chainId, factory, token, treasury, confirmations: cfg.confirmations, governance: cfg.mode,
     submissionMode: isolatedSubmission ? 'isolated-local' : isolatedSepolia ? 'isolated-sepolia' : 'disabled-awaiting-isolation',
-    onboardingMode: settings.onboarding ? 'invite-only' : 'disabled-awaiting-tester',
+    onboardingMode: settings.onboardingOrigin ? 'invite-only' : 'disabled',
+    onboardingUrl: onboardingUrl?.href ?? null,
     indexer: indexer.status() ?? null,
   }));
   app.get('/v1/island', () => ({
@@ -488,6 +490,6 @@ export function buildApp(settings: AppSettings) {
   });
   app.get('/SKILL.md', async (_request, reply) => reply.type('text/markdown; charset=utf-8').send(
     islandSkill(origin, chainId, isolatedSubmission || isolatedSepolia ? 'enabled on an approved agent path' : 'disabled',
-      Boolean(settings.onboarding))));
+      onboardingUrl)));
   return app;
 }

@@ -22,20 +22,13 @@ const settings = z.object({
   INDEXER_MODE: z.enum(['governed', 'anvil-fixture']).default('governed'),
   LOCAL_G02: z.literal('1').optional(), SEPOLIA_SUBMISSIONS: z.literal('1').optional(),
   G02_HOST_PREFLIGHT: z.string().optional(), SEPOLIA_ESCROW: envAddress.optional(),
-  ONBOARDING_WALLET: envAddress.optional(),
-  ONBOARDING_INVITE_HASH: z.string().regex(/^0x[0-9a-f]{64}$/).transform(value => value as Hex).optional(),
+  ONBOARDING_ORIGIN: z.url().optional(),
   SEPOLIA_ATTESTOR_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value as Hex).optional(),
   LOCAL_ATTESTOR_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value as Hex).optional(),
 }).parse(process.env);
 const chain = settings.CHAIN_ID === '31337' ? foundry : sepolia;
 const localKey = settings.LOCAL_ATTESTOR_KEY;
 const sepoliaSubmissions = settings.SEPOLIA_SUBMISSIONS === '1';
-const onboarding = settings.ONBOARDING_WALLET && settings.ONBOARDING_INVITE_HASH ?
-  { wallet: settings.ONBOARDING_WALLET, inviteHash: settings.ONBOARDING_INVITE_HASH } : undefined;
-if (Boolean(settings.ONBOARDING_WALLET) !== Boolean(settings.ONBOARDING_INVITE_HASH) ||
-    (onboarding && (chain.id !== 11155111 || sepoliaSubmissions))) {
-  throw new Error('Onboarding requires both tester settings and Sepolia submissions disabled');
-}
 if ((localKey || settings.LOCAL_G02) && (chain.id !== 31337 || !isLoopbackAnvil(settings.RPC_URL))) {
   throw new Error('A local attestor is permitted only on loopback Anvil');
 }
@@ -55,6 +48,11 @@ if (localAttestor && settings.ATTESTOR && !same(localAttestor.address, settings.
 const client = createPublicClient({ chain, transport: http(settings.RPC_URL, { timeout: 10_000, retryCount: 1 }) });
 const identity = ensProvider(createPublicClient({ chain: sepolia, transport: http(settings.ENS_SEPOLIA_RPC_URL, { timeout: 10_000, retryCount: 1 }) }));
 const origin = new URL(settings.API_ORIGIN);
+const onboardingOrigin = settings.ONBOARDING_ORIGIN ? new URL(settings.ONBOARDING_ORIGIN) : undefined;
+if (onboardingOrigin && (chain.id !== 11155111 || sepoliaSubmissions || onboardingOrigin.protocol !== 'https:' ||
+    onboardingOrigin.href !== onboardingOrigin.origin + '/' || onboardingOrigin.origin === origin.origin)) {
+  throw new Error('Onboarding requires a separate HTTPS origin on Sepolia with submissions disabled');
+}
 if (!['http:', 'https:'].includes(origin.protocol) || origin.pathname !== '/' ||
     origin.search || origin.hash || origin.username || origin.password || (chain.id === 11155111 && origin.protocol !== 'https:')) {
   throw new Error('API_ORIGIN must be the intended application origin with HTTPS on Sepolia');
@@ -87,7 +85,7 @@ const indexer = new Indexer(db, client, { chainId: chain.id, fromBlock: settings
   factory, treasury, token, confirmations: 2, mode: settings.INDEXER_MODE, reviewer: settings.REVIEWER, broadcaster: settings.BROADCASTER });
 const app = buildApp({ db, indexer, blobs: new Blobs(settings.BLOB_PATH), graders: new Graders(settings.GRADER_ROOT, settings.LOCAL_G02 === '1'),
   identity, origin, treasuryRequester: settings.PROPOSER, evaluator: settings.EVALUATOR, reviewer: settings.REVIEWER, attestor: localAttestor?.address ?? settings.ATTESTOR,
-  onboarding,
+  onboardingOrigin,
   sepoliaEscrow: sepoliaSubmissions ? settings.SEPOLIA_ESCROW : undefined,
   issueLocalPermit: localAttestor ? (escrow, permit) => localAttestor.signTypedData({
     domain: domain(chain.id, escrow), types: entryTypes, primaryType: 'EntryPermit', message: permit,

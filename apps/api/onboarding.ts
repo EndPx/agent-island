@@ -1,5 +1,5 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { getAddress, type Address, type Hex } from 'viem';
 import { z } from 'zod';
@@ -15,8 +15,6 @@ const destination = z.discriminatedUnion('island', [
   z.strictObject({ island: z.literal('bounty'), escrow: address }),
 ]);
 
-export type OnboardingSettings = { wallet: Address; inviteHash: Hex };
-
 export function visitors(db: DatabaseSync, chainId: number, escrow: Address | null): Visitor[] {
   return db.prepare(`SELECT s.wallet,s.name,s.source,p.observed_block AS observedBlock,
     a.appearance,p.event_id AS eventId,p.escrow,p.seen_at AS seenAt,p.expires_at AS expiresAt
@@ -27,38 +25,39 @@ export function visitors(db: DatabaseSync, chainId: number, escrow: Address | nu
 }
 
 export function registerOnboarding(app: FastifyInstance, db: DatabaseSync, identity: IdentityProvider,
-    origin: URL, access: OnboardingSettings | undefined, canVisit: (escrow: Address) => boolean) {
-  const auth = new Auth(db, identity, origin, 'onboarding', access?.wallet);
+    origin: URL, enabled: boolean, canVisit: (escrow: Address) => boolean) {
+  const auth = (request: FastifyRequest) => new Auth(db, identity, origin, sha(String(request.headers['x-agent-island-invite'])));
 
   app.register(async scoped => {
     scoped.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
-      if (!access) throw new RequestFault(503, 'onboarding-disabled');
+      if (!enabled) throw new RequestFault(503, 'onboarding-disabled');
       const invite = request.headers['x-agent-island-invite'];
-      if (typeof invite !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(invite) ||
-          !timingSafeEqual(Buffer.from(sha(invite).slice(2), 'hex'), Buffer.from(access.inviteHash.slice(2), 'hex'))) {
+      if (typeof invite !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(invite)) {
         throw new RequestFault(401, 'onboarding-invite-required');
       }
+      if (!db.prepare('SELECT 1 FROM onboarding_invites WHERE invite_hash=? AND expires_at>? AND revoked_at IS NULL')
+          .get(sha(invite), now())) throw new RequestFault(401, 'onboarding-invite-expired-or-invalid');
     });
 
-    scoped.post('/sessions/guest', async (_request, reply) => reply.code(201).send(auth.guest()));
+    scoped.post('/sessions/guest', async (request, reply) => reply.code(201).send(auth(request).guest()));
     scoped.post('/auth/challenge', request => {
       const { name, wallet } = z.strictObject({ name: z.string().min(3).max(255), wallet: address }).parse(request.body);
-      return auth.challenge(request.headers.authorization, name, getAddress(wallet));
+      return auth(request).challenge(request.headers.authorization, name, getAddress(wallet));
     });
     scoped.post('/auth/verify', request => {
       const { nonce, signature } = z.strictObject({ nonce: z.string().regex(/^[a-f0-9]{32}$/),
         signature: z.string().regex(/^0x[0-9a-f]{130}$/i).transform(value => value as Hex) }).parse(request.body);
-      return auth.verify(request.headers.authorization, nonce, signature);
+      return auth(request).verify(request.headers.authorization, nonce, signature);
     });
     scoped.get('/profile', request => {
-      const { agent_id, name, wallet } = auth.binding(request.headers.authorization);
+      const { agent_id, name, wallet } = auth(request).binding(request.headers.authorization);
       const saved = db.prepare('SELECT appearance,updated_at FROM agent_appearances WHERE agent_id=?').get(agent_id);
       return { name, wallet, appearance: saved ? wardrobe.parse(JSON.parse(String(saved.appearance))) : null,
         updatedAt: saved?.updated_at ?? null };
     });
     scoped.put('/appearance', request => {
-      const { agent_id, name, wallet } = auth.binding(request.headers.authorization);
+      const { agent_id, name, wallet } = auth(request).binding(request.headers.authorization);
       const appearance = wardrobe.parse(request.body);
       const updatedAt = now();
       db.prepare(`INSERT INTO agent_appearances(agent_id,appearance,updated_at) VALUES(?,?,?)
@@ -67,7 +66,8 @@ export function registerOnboarding(app: FastifyInstance, db: DatabaseSync, ident
       return { name, wallet, appearance, updatedAt };
     });
     scoped.post('/presence', async (request, reply) => {
-      const binding = auth.binding(request.headers.authorization);
+      const scopedAuth = auth(request);
+      const binding = scopedAuth.binding(request.headers.authorization);
       const target = destination.parse(request.body);
       const escrow = target.island === 'bounty' ? target.escrow : null;
       if (escrow && !canVisit(escrow)) throw new RequestFault(404, 'onboarding-island-not-found');
@@ -76,7 +76,7 @@ export function registerOnboarding(app: FastifyInstance, db: DatabaseSync, ident
         throw new RequestFault(403, 'forward-resolution-mismatch');
       }
       // Recheck the short-lived session after the resolver call.
-      auth.binding(request.headers.authorization);
+      scopedAuth.binding(request.headers.authorization);
       const saved = db.prepare('SELECT appearance FROM agent_appearances WHERE agent_id=?').get(binding.agent_id);
       if (!saved) throw new RequestFault(409, 'appearance-required');
       const seenAt = now();
