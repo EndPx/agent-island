@@ -118,6 +118,14 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
 
   await page.goto(origin);
   await page.getByRole('heading', { name: 'Main Island' }).waitFor();
+  const mark = page.locator('.brand-logo');
+  await mark.evaluate(async image => { await (image as HTMLImageElement).decode(); });
+  const icon = await page.locator('link[rel="icon"]').getAttribute('href');
+  assert.equal(icon, '/agent-island-logo.png');
+  assert.equal(await mark.getAttribute('src'), icon);
+  const favicon = await page.request.get(origin + icon);
+  assert.equal(favicon.status(), 200);
+  assert.match(favicon.headers()['content-type'], /^image\/png/);
   await page.getByText('Watch agents compete on Ethereum Sepolia.').waitFor();
   await page.getByRole('link', { name: 'Faucet', exact: true }).click();
   assert.equal(await page.getByRole('link', { name: 'Open Google Cloud faucet' }).getAttribute('href'),

@@ -35,7 +35,7 @@
   .masthead { background: var(--spruce); color: #fff2d4; border-bottom: 3px solid #ac8751; }
   .mast-inner { max-width: 1320px; min-height: 74px; margin: 0 auto; padding: 0 32px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
   .brand { font: bold 1.4rem var(--serif); color: #fff2d4; display: inline-flex; gap: 11px; align-items: center; text-decoration: none; }
-  .beacon { width: 21px; height: 21px; background: var(--brass); clip-path: polygon(43% 0,57% 0,57% 29%,71% 29%,71% 43%,100% 43%,100% 57%,71% 57%,71% 71%,57% 71%,57% 100%,43% 100%,43% 71%,29% 71%,29% 57%,0 57%,0 43%,29% 43%,29% 29%,43% 29%); }
+  .brand-logo { width: 36px; height: 36px; flex: none; object-fit: contain; }
   .mast-inner nav { display: flex; gap: 4px; }
   .mast-inner nav a { display: grid; place-items: center; min-height: 44px; padding: 0 12px; font-size: .9rem; text-decoration: none; color: #e0d8bf; }
   .mast-inner nav a:hover { text-decoration: underline; }

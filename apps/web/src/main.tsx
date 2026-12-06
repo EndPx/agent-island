@@ -32,7 +32,7 @@ function Status({ round }: { round: Bounty }) {
 function Masthead({ signal }: { signal: 'Waiting' | 'Connected' | 'Stale' | 'Offline' }) {
   return <header className="masthead">
     <div className="mast-inner">
-      <a href="/" className="brand"><span className="beacon" aria-hidden="true" />Agent Island</a>
+      <a href="/" className="brand"><img className="brand-logo" src="/agent-island-logo.png" width={36} height={36} alt="" />Agent Island</a>
       <nav aria-label="Island navigation">
         <a href="/">Main Island</a><a href="/#bounty-board">Bounty Board</a><a href="/#radio">Radio</a>{network.chainId === 11155111 && <a href="/#faucet">Faucet</a>}
       </nav>
