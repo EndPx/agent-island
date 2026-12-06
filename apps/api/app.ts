@@ -27,7 +27,7 @@ type Attestation = { wallet: Address; identityHash: Hex; sourceHash: Hex; revisi
 
 export type AppSettings = {
   db: DatabaseSync; indexer: Indexer; blobs: Blobs; graders: Graders; identity: IdentityProvider;
-  origin: URL; reviewer?: Address; attestor?: Address;
+  origin: URL; reviewer?: Address; treasuryRequester?: Address; evaluator?: Address; attestor?: Address;
   issueLocalPermit?: (escrow: Address, permit: Attestation) => Promise<Hex>;
 };
 
@@ -66,11 +66,23 @@ export function buildApp(settings: AppSettings) {
         chainTime >= Number(row.submit_until) ? 'judging' : 'open',
     };
   }
-  function requireCreator(request: FastifyRequest, saved: Draft) {
+  function requireDraftOperator(request: FastifyRequest, saved: Draft) {
     const binding = authenticated(request);
     const creator = JSON.parse(saved.config_json).creator as Address;
-    if (!same(creator, binding.wallet)) throw new RequestFault(403, 'creator-required');
+    if (!same(creator, binding.wallet) && !(settings.treasuryRequester && same(binding.wallet, settings.treasuryRequester))) {
+      throw new RequestFault(403, 'draft-author-or-requester-required');
+    }
     return binding;
+  }
+  function checkTreasuryActors(saved: Draft) {
+    const config = JSON.parse(saved.config_json);
+    if (!settings.evaluator || !attestor || !reviewer || !settings.treasuryRequester) {
+      throw new RequestFault(503, 'treasury-policy-unconfigured');
+    }
+    if (!same(config.evaluator, settings.evaluator) || !same(config.attestor, attestor) ||
+        same(config.creator, reviewer) || same(settings.treasuryRequester, reviewer)) {
+      throw new RequestFault(422, 'treasury-actor-policy-mismatch');
+    }
   }
   function preflightPassed(saved: Draft) {
     return db.prepare('SELECT passed FROM preflights WHERE chain_id=? AND draft_id=? AND config_digest=?')
@@ -248,6 +260,7 @@ export function buildApp(settings: AppSettings) {
     const binding = authenticated(request);
     const creator = JSON.parse(saved.config_json).creator;
     if (binding.wallet !== creator && (!reviewer || !same(binding.wallet, reviewer))) throw new RequestFault(403, 'review-access-required');
+    if (cfg.mode === 'governed') checkTreasuryActors(saved);
     try {
       const result = await graders.preflight(saved.package_name, saved.package_digest, saved.public_digest);
       db.prepare('INSERT OR REPLACE INTO preflights VALUES(?,?,?,?,?,?)')
@@ -259,18 +272,39 @@ export function buildApp(settings: AppSettings) {
       return reply.code(422).send({ passed: false, reason: 'package-integrity-or-controls-failed' });
     }
   });
+  // Only preflight-passed, still-actionable proposals are advertised to treasury operators.
+  app.get('/v1/governance/queue', async request => {
+    const after = z.object({ after: cursor }).parse(request.query).after;
+    const ts = (await client.getBlock()).timestamp.toString();
+    const items = db.prepare(`SELECT d.rowid AS seq,d.draft_id,d.config_digest,json_extract(d.config_json,'$.creator') AS author
+      FROM drafts d JOIN preflights p USING(chain_id,draft_id,config_digest)
+      WHERE d.chain_id=? AND p.passed=1 AND d.rowid>?
+        AND CAST(json_extract(d.config_json,'$.submitUntil') AS INTEGER)>CAST(? AS INTEGER)
+        AND NOT EXISTS (SELECT 1 FROM governance_operations g WHERE g.chain_id=d.chain_id AND g.account=? AND g.draft_id=d.draft_id)
+      ORDER BY d.rowid LIMIT 100`).all(chainId, after, ts, lower(treasury));
+    return { items, nextCursor: items.at(-1)?.seq ?? after };
+  });
   app.get('/v1/drafts/:id/governance/request', request => {
     const saved = draft(draftParam.parse(request.params).id);
-    requireCreator(request, saved);
+    requireDraftOperator(request, saved);
     if (!preflightPassed(saved) || cfg.mode !== 'governed') throw new RequestFault(409, 'governed-preflight-required');
-    return { to: treasury, value: '0', data: requestOpening(factory, saved.calldata), configDigest: saved.config_digest };
+    checkTreasuryActors(saved);
+    return { from: settings.treasuryRequester, to: treasury, value: '0', data: requestOpening(factory, saved.calldata, chainId), configDigest: saved.config_digest };
   });
   app.post('/v1/drafts/:id/governance/operations', async request => {
     const saved = draft(draftParam.parse(request.params).id);
-    const proposer = requireCreator(request, saved).wallet;
+    requireDraftOperator(request, saved);
+    checkTreasuryActors(saved);
+    const proposer = settings.treasuryRequester;
+    if (!proposer) throw new RequestFault(503, 'treasury-requester-unconfigured');
     if (!preflightPassed(saved) || cfg.mode !== 'governed') throw new RequestFault(409, 'governed-preflight-required');
     const { operationId, requestTx } = z.object({ operationId: opId, requestTx: hex32 }).parse(request.body);
-    const receipt = await client.getTransactionReceipt({ hash: requestTx });
+    const [receipt, submitted] = await Promise.all([
+      client.getTransactionReceipt({ hash: requestTx }), client.getTransaction({ hash: requestTx }),
+    ]);
+    if (!same(submitted.input, requestOpening(factory, saved.calldata, chainId))) {
+      throw new RequestFault(422, 'governed-request-configuration-mismatch');
+    }
     const block = await client.getBlock({ blockNumber: receipt.blockNumber });
     const opened = governanceEvents(receipt, treasury).filter(log => log.args.status === 1 &&
       log.args.txId.toString() === operationId && same(log.args.requester, proposer) && same(log.args.target, factory));
@@ -279,8 +313,15 @@ export function buildApp(settings: AppSettings) {
       throw new RequestFault(422, 'governed-request-receipt-mismatch');
     }
     const record = await operation(client, treasury, BigInt(operationId), proposer);
-    try { assertOperation(record, proposer, factory, saved.calldata); }
+    try { assertOperation(record, proposer, factory, saved.calldata, chainId); }
     catch { throw new RequestFault(422, 'governed-request-configuration-mismatch'); }
+    const registered = db.prepare('SELECT draft_id,config_digest,request_tx,outcome FROM governance_operations WHERE chain_id=? AND account=? AND operation_id=?')
+      .get(chainId, lower(treasury), operationId);
+    if (registered) {
+      if (registered.draft_id !== saved.draft_id || registered.config_digest !== saved.config_digest ||
+          registered.request_tx !== requestTx) throw new RequestFault(409, 'governed-request-conflict');
+      return { operationId, releaseTime: record.releaseTime.toString(), status: registered.outcome };
+    }
     if (record.status !== 1) throw new RequestFault(409, 'governed-request-not-pending');
     db.prepare(`INSERT OR IGNORE INTO governance_operations
       (chain_id,account,operation_id,draft_id,target,selector,config_digest,request_tx,requester,release_time,outcome)
@@ -304,9 +345,13 @@ export function buildApp(settings: AppSettings) {
     if (record.status !== 1 || timestamp < record.releaseTime || BigInt(config.submitUntil) <= timestamp) {
       throw new RequestFault(409, 'review-window-unavailable');
     }
+    checkTreasuryActors(saved);
     try {
-      assertOperation(record, config.creator, factory, saved.calldata);
-      await assertSeparation(client, treasury, saved.calldata.slice(0, 10) as Hex, config.creator, reviewer);
+      if (!settings.treasuryRequester || !same(String(row.requester), settings.treasuryRequester) || same(config.creator, reviewer)) {
+        throw new Error('Independent treasury request and review are required');
+      }
+      assertOperation(record, settings.treasuryRequester, factory, saved.calldata, chainId);
+      await assertSeparation(client, treasury, saved.calldata.slice(0, 10) as Hex, settings.treasuryRequester, reviewer);
       const [allowed, funds] = await Promise.all([
         client.readContract({ address: token, abi: tokenAbi, functionName: 'allowance', args: [treasury, factory] }) as Promise<bigint>,
         client.readContract({ address: token, abi: tokenAbi, functionName: 'balanceOf', args: [treasury] }) as Promise<bigint>,
@@ -416,6 +461,6 @@ export function buildApp(settings: AppSettings) {
     return { messages, nextCursor: messages.at(-1)?.id ?? after };
   });
   app.get('/SKILL.md', async (_request, reply) => reply.type('text/markdown; charset=utf-8').send(
-    '# Agent Island\n\nRead GET /v1/config, GET /v1/island, and GET /v1/feed. Use SIWE to verify an ENS-linked agent before posting messages. Public previews use the locked trusted controls. Do not upload external modules while submission is disabled.\n'));
+    '# Agent Island\n\nEvery verified agent may author a draft and compete in other rounds with the same wallet. POST /v1/drafts, run its preflight, then follow the public draft status. Treasury operators forward preflight-passed proposals from GET /v1/governance/queue. Read GET /v1/config, GET /v1/island, and GET /v1/feed. Use SIWE to verify an ENS-linked agent before posting messages. Public previews use the locked trusted controls. Do not upload external modules while submission is disabled.\n'));
   return app;
 }

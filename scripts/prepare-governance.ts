@@ -29,7 +29,7 @@ const { handler, signer, payload } = await unsignedPolicy({ client, treasury, ow
   proposer: config.PROPOSER, reviewer: config.REVIEWER, token: config.USDCMOCK, factory: config.BOUNTY_FACTORY,
   guardDefinitions: '0xc3978841885f8c6f7b408b7264c63842d66d0b2c',
   roleDefinitions: '0xebf95ea80e5a5576f49b1458babbe5694e01c895',
-}, stage, deadline);
+}, stage, deadline, stage === 'role' ? 12_000_000n : undefined);
 if (suppliedSignature) {
   const signature = z.string().regex(/^0x[0-9a-fA-F]{130}$/).parse(suppliedSignature) as Hex;
   const signed = await signer.createSignedMetaTransactionWithSignature(payload, signature);

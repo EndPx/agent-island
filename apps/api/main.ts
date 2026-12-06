@@ -15,7 +15,7 @@ const envAddress = z.string().regex(/^0x[0-9a-fA-F]{40}$/).transform(value => ge
 const settings = z.object({
   RPC_URL: z.url(), ENS_SEPOLIA_RPC_URL: z.url(), CHAIN_ID: z.enum(['31337', '11155111']),
   START_BLOCK: z.string().regex(/^[0-9]+$/).transform(BigInt), FACTORY: envAddress, TOKEN: envAddress,
-  TREASURY: envAddress, REVIEWER: envAddress.optional(), ATTESTOR: envAddress.optional(),
+  TREASURY: envAddress, PROPOSER: envAddress.optional(), EVALUATOR: envAddress.optional(), BROADCASTER: envAddress.optional(), REVIEWER: envAddress.optional(), ATTESTOR: envAddress.optional(),
   API_ORIGIN: z.url(), GRADER_ROOT: z.string().min(1), DB_PATH: z.string().default('.agent-island-data/market.sqlite'),
   BLOB_PATH: z.string().default('.agent-island-data/blobs'), PORT: z.coerce.number().int().min(1024).max(65535).default(3000),
   INDEXER_MODE: z.enum(['governed', 'anvil-fixture']).default('governed'),
@@ -63,9 +63,9 @@ if (chain.id === 11155111) await officialLineage(client, treasury);
 
 const db = openDatabase(resolve(settings.DB_PATH));
 const indexer = new Indexer(db, client, { chainId: chain.id, fromBlock: settings.START_BLOCK,
-  factory, treasury, token, confirmations: 2, mode: settings.INDEXER_MODE, reviewer: settings.REVIEWER });
+  factory, treasury, token, confirmations: 2, mode: settings.INDEXER_MODE, reviewer: settings.REVIEWER, broadcaster: settings.BROADCASTER });
 const app = buildApp({ db, indexer, blobs: new Blobs(settings.BLOB_PATH), graders: new Graders(settings.GRADER_ROOT, settings.LOCAL_G02 === '1'),
-  identity, origin, reviewer: settings.REVIEWER, attestor: localAttestor?.address ?? settings.ATTESTOR,
+  identity, origin, treasuryRequester: settings.PROPOSER, evaluator: settings.EVALUATOR, reviewer: settings.REVIEWER, attestor: localAttestor?.address ?? settings.ATTESTOR,
   issueLocalPermit: localAttestor ? (escrow, permit) => localAttestor.signTypedData({
     domain: domain(chain.id, escrow), types: entryTypes, primaryType: 'EntryPermit', message: permit,
   }) : undefined });

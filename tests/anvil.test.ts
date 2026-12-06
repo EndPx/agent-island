@@ -35,7 +35,7 @@ test('official Bloxchain approval, authenticated uploads, isolated replays, and 
     ['proposer.local.eth', proposer.address], ['reviewer.local.eth', reviewer.address], ['participant.local.eth', participant.address],
     ['challenger.local.eth', challenger.address],
   ]);
-  const app = buildApp({ db, indexer, graders, blobs, reviewer: reviewer.address,
+  const app = buildApp({ db, indexer, graders, blobs, treasuryRequester: proposer.address, evaluator: evaluator.address, reviewer: reviewer.address,
     attestor: attestor.address, origin: new URL('http://localhost:3000'),
     issueLocalPermit: (escrow, permit) => attestor.signTypedData({
       domain: domain(31337, escrow), types: entryTypes, primaryType: 'EntryPermit', message: permit,
@@ -87,28 +87,37 @@ test('official Bloxchain approval, authenticated uploads, isolated replays, and 
   const tokenRound: PackageName = 'smallest-exact-token-converter';
   const start = Number((await client.getBlock()).timestamp);
   const deadlines = [start + 90_000, start + 94_000];
-  const loadDraft = async (pack: PackageName, submitUntil: number, override?: Hex) => {
+  const loadDraft = async (pack: PackageName, submitUntil: number, override?: Hex, authorToken = user.token) => {
     const info = await http('GET', '/v1/packages/' + pack);
     return http('POST', '/v1/drafts', {
       package: pack, packageDigest: override ?? info.packageDigest, publicDigest: info.publicDigest,
       attestor: attestor.address, evaluator: evaluator.address, submitUntil, finalizeUntil: start + 98_000,
-    }, p.token, 201);
+    }, authorToken, 201);
   };
   const preview = await http('POST', '/v1/packages/' + tokenRound + '/preview', { control: 'negative' });
   assert.equal(preview.publicResults.find((card: { case: string }) => card.case === 'B2').passed, false);
   const defective = await loadDraft(tokenRound, deadlines[1], sha('untrusted package'));
-  const rejected = await http('POST', '/v1/drafts/' + defective.draftId + '/preflight', {}, p.token, 422);
+  const rejected = await http('POST', '/v1/drafts/' + defective.draftId + '/preflight', {}, user.token, 422);
   assert.equal(rejected.passed, false);
   await http('GET', '/v1/drafts/' + defective.draftId + '/governance/request', undefined, p.token, 409);
 
-  const drafts = await Promise.all([loadDraft(csv, deadlines[0]), loadDraft(tokenRound, deadlines[1])]);
+  const drafts = await Promise.all([loadDraft(csv, deadlines[0]), loadDraft(tokenRound, deadlines[1], undefined, alternate.token)]);
   const changed = await loadDraft(csv, deadlines[0] + 1);
   assert.notEqual(changed.draftId, drafts[0].draftId);
   assert.notEqual(changed.configDigest, drafts[0].configDigest);
   const requests = [];
   for (const draft of [...drafts, changed]) {
-    assert.equal((await http('POST', '/v1/drafts/' + draft.draftId + '/preflight', {}, p.token)).passed, true);
+    const author = draft === drafts[1] ? alternate : user;
+    const authorWallet = draft === drafts[1] ? challenger.address : participant.address;
+    const saved = await http('GET', '/v1/drafts/' + draft.draftId);
+    assert.equal(lower(saved.config.creator), lower(authorWallet));
+    assert.notEqual(lower(saved.config.creator), lower(proposer.address));
+    assert.equal((await http('POST', '/v1/drafts/' + draft.draftId + '/preflight', {}, author.token)).passed, true);
+    await http('GET', '/v1/drafts/' + draft.draftId + '/governance/request', undefined, draft === drafts[1] ? user.token : alternate.token, 403);
     const tx = await http('GET', '/v1/drafts/' + draft.draftId + '/governance/request', undefined, p.token);
+    assert.equal(lower(tx.from), lower(proposer.address));
+    const queue = await http('GET', '/v1/governance/queue');
+    assert.ok(queue.items.some((item: {draft_id: string}) => item.draft_id === draft.draftId));
     const receipt = await send(proposer, treasury, tx.data);
     assert.equal(receipt.status, 'success');
     const operationId = governanceEvents(receipt, treasury).find(log => log.args.status === 1)?.args.txId;

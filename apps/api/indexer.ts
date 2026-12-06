@@ -1,12 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from 'viem';
-import { assertOperation, governanceEvents, operation } from '../../packages/governance.ts';
+import { governanceEvents } from '../../packages/governance.ts';
+import { verifyOpeningApproval } from '../../packages/opening-evidence.ts';
 import { escrowAbi, factoryAbi, lower, same, serialize, tokenAbi } from '../../packages/protocol.ts';
 import { feed, now, transaction } from './storage.ts';
 
 export type ChainSettings = {
   chainId: number; fromBlock: bigint; factory: Address; treasury: Address; token: Address;
-  confirmations: number; mode: 'governed' | 'anvil-fixture'; reviewer?: Address;
+  confirmations: number; mode: 'governed' | 'anvil-fixture'; reviewer?: Address; broadcaster?: Address;
 };
 type Event<T> = { address: Address; logIndex: number; args: T };
 type Opening = { draftId: Hex; escrow: Address; creator: Address; rulesHash: Hex; token: Address;
@@ -164,7 +165,7 @@ export class Indexer {
       if (!same(mapped, item.escrow)) continue;
       let operationId: string | null = null;
       if (this.cfg.mode === 'governed') {
-        if (!this.cfg.reviewer || !receipt.to || !same(receipt.to, treasury) || !same(receipt.from, this.cfg.reviewer)) continue;
+        if (!this.cfg.reviewer) continue;
         const completed = governance.filter(log => log.args.status === 5 && same(log.args.target, factory));
         for (const log of completed) {
           const id = log.args.txId.toString();
@@ -172,13 +173,12 @@ export class Indexer {
             FROM governance_operations g JOIN drafts d ON d.chain_id=g.chain_id AND d.draft_id=g.draft_id
             WHERE g.chain_id=? AND g.account=? AND g.operation_id=?`)
             .get(chainId, lower(treasury), id) as GovRow | undefined;
-          if (!saved || !saved.approval_ready || saved.draft_id !== item.draftId) continue;
-          const requestReceipt = await this.client.getTransactionReceipt({ hash: saved.request_tx });
-          const requestBlock = await this.client.getBlock({ blockNumber: requestReceipt.blockNumber });
-          if (requestReceipt.status !== 'success' || !same(requestBlock.hash, requestReceipt.blockHash)) continue;
-          const record = await operation(this.client, treasury, log.args.txId, this.cfg.reviewer, receipt.blockNumber);
-          if (record.status !== 5) continue;
-          assertOperation(record, saved.requester, factory, saved.calldata);
+          if (!saved || saved.draft_id !== item.draftId) continue;
+          if (!await verifyOpeningApproval(this.client, receipt, {
+            chainId, treasury, factory, reviewer: this.cfg.reviewer, broadcaster: this.cfg.broadcaster,
+            requester: saved.requester, requestHash: saved.request_tx, operationId: log.args.txId,
+            calldata: saved.calldata, directReady: Boolean(saved.approval_ready),
+          })) continue;
           operationId = id;
           break;
         }

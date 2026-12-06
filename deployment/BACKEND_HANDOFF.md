@@ -33,6 +33,12 @@ npm run test:ens-fork
 
 Evidence files are available under `.agent-island-data/`: `anvil-trace.json` contains the application transaction and refund proof, `governed-market-trace.json` contains the official Bloxchain local transaction chain and reorg proof, and `ens-fork-trace.json` contains the fork-only registration, delegation, write, denial and observed record. Private G01 suite inputs, salts, and full grading results are excluded from API responses. The trace reports hashes, control summaries and public transaction details.
 
+## One marketplace account per agent
+
+The same verified ENS wallet can author a bounty and enter competitions. No per-user treasury role assignment is needed. The draft and child retain the author wallet as creator. USDCmock for these sponsored proposals comes from the shared governed treasury. PROPOSER is the public address of the internal request-only operator; configure EVALUATOR and ATTESTOR for the allowed round signers, and REVIEWER as an independent principal. Their private keys stay out of the API configuration.
+
+An author creates a draft and runs preflight. The treasury operator polls GET /v1/governance/queue (restart pagination from the first page each poll, since an older draft can become eligible later). From its authenticated session it reads the exact request calldata, submits the owner-run transaction and reports the receipt to the existing operations endpoint. The reviewer checks the on-chain requester against PROPOSER and the full factory calldata against the draft. The reviewer cannot approve its own authored draft. Cancelled/rejected attempts and expired proposals do not open a bounty. Existing Sepolia write gates still apply.
+
 ## Code and data
 
 - `contracts/`, `foundry.toml` and `out/` hold the Foundry sources, scripts, tests, compiler settings and generated ABI/bytecode.

@@ -17,15 +17,16 @@ export const officialMintGas = basicFactorySendGasLimit(catalogNetwork);
 
 export const openOperation = keccak256(toBytes('AGENT_ISLAND_OPEN'));
 export const openGas = 2_000_000n;
+export const openingGas = (chainId: number) => chainId === 11155111 ? 12_000_000n : openGas;
 export type Operation = {
   txId: bigint; releaseTime: bigint; status: number;
   params: { requester: Address; target: Address; value: bigint; gasLimit: bigint; operationType: Hex;
     executionSelector: Hex; executionParams: Hex };
 };
 
-export function requestOpening(factory: Address, data: Hex) {
+export function requestOpening(factory: Address, data: Hex, chainId = 31337) {
   return encodeFunctionData({ abi: guardedAccountAbi, functionName: 'executeWithTimeLock',
-    args: [factory, 0n, data.slice(0, 10), '0x' + data.slice(10), openGas, openOperation] });
+    args: [factory, 0n, data.slice(0, 10), '0x' + data.slice(10), openingGas(chainId), openOperation] });
 }
 
 export async function officialLineage(client: PublicClient, account: Address) {
@@ -48,10 +49,10 @@ export async function operation(client: PublicClient, account: Address, id: bigi
     args: [id], account: accountReader, blockNumber }) as Promise<Operation>;
 }
 
-export function assertOperation(record: Operation, proposer: Address, factory: Address, data: Hex) {
+export function assertOperation(record: Operation, proposer: Address, factory: Address, data: Hex, chainId = 31337) {
   const p = record.params;
   if (!same(p.target, factory) || !same(p.requester, proposer) || p.value !== 0n ||
-      p.gasLimit !== openGas || p.operationType !== openOperation ||
+      p.gasLimit !== openingGas(chainId) || p.operationType !== openOperation ||
       !same(concatHex([p.executionSelector, p.executionParams]), data)) {
     throw new Error('Request does not match the exact reviewed operation');
   }

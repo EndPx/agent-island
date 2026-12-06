@@ -18,7 +18,7 @@ export const timelockHandlers = {
 type Setup = { client: PublicClient; treasury: Address; owner: Address; proposer: Address; reviewer: Address;
   token: Address; factory: Address; guardDefinitions: Address; roleDefinitions: Address };
 
-export function governancePolicy(settings: Setup, kind: 'guard' | 'role') {
+export function governancePolicy(settings: Setup, kind: 'guard' | 'role', executionGasLimit = 5_000_000n) {
   const { client, treasury, owner, proposer, reviewer, token, factory, guardDefinitions, roleDefinitions } = settings;
   if (new Set([owner, proposer, reviewer].map(lower)).size !== 3) throw new Error('Owner, proposer and reviewer must be distinct');
   const opening = toFunctionSelector(openingSignature);
@@ -60,15 +60,15 @@ export function governancePolicy(settings: Setup, kind: 'guard' | 'role') {
   };
   const selector = (name: string) => toFunctionSelector(getAbiItem({ abi: guardedAccountAbi, name }) as Parameters<typeof toFunctionSelector>[0]);
   const execution = MetaTransactionBuilder.createTxParams(owner, treasury, 0n,
-    5_000_000n, hashLabel(batch.operation), selector(batch.executor), batch.bytes);
+    executionGasLimit, hashLabel(batch.operation), selector(batch.executor), batch.bytes);
   return { handler: batch.handler, handlerSelector: selector(batch.handler), execution };
 }
 
-export async function unsignedPolicy(settings: Setup, kind: 'guard' | 'role', deadline: bigint) {
+export async function unsignedPolicy(settings: Setup, kind: 'guard' | 'role', deadline: bigint, executionGasLimit?: bigint) {
   const { client, treasury, owner } = settings;
   const chain = client.chain;
   if (!chain) throw new Error('Governance setup requires a configured chain');
-  const batch = governancePolicy(settings, kind);
+  const batch = governancePolicy(settings, kind, executionGasLimit);
   const args = MetaTransactionBuilder.createMetaTxParams(treasury, batch.handlerSelector,
     TxAction.SIGN_META_REQUEST_AND_APPROVE, deadline, 0n, owner, BigInt(chain.id));
   const signer = new MetaTransactionSigner(client, undefined, treasury, chain);
