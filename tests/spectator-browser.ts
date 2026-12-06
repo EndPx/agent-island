@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { chromium, type Page } from 'playwright';
 import { preview } from 'vite';
 import { root, spectatorProxy } from '../apps/web/vite.config.ts';
+import { openLandmark as openPanel } from './spectator-navigation.ts';
 
 const csv = 'CSV Dialect Detective';
 const token = 'Smallest Exact Token Converter';
@@ -52,8 +53,9 @@ export async function openSpectator(app: FastifyInstance) {
     async navigation(escrow: string) {
       await page.goto(url + '/island');
       await page.getByRole('heading', { name: 'Main Island' }).waitFor();
-      await page.getByRole('heading', { name: 'Bounty Board' }).waitFor();
+      await openPanel(page, 'radio');
       await page.getByRole('heading', { name: 'Harbor Radio' }).waitFor();
+      await openPanel(page, 'bounty-board');
       await page.getByRole('link', { name: 'Visit ' + token }).waitFor();
       await page.waitForFunction(() => document.querySelector('.network-connected'));
       assert.equal(await page.getByRole('button', { name: /wallet|connect wallet/i }).count(), 0);
@@ -62,6 +64,7 @@ export async function openSpectator(app: FastifyInstance) {
       await page.getByRole('link', { name: 'Visit ' + csv }).click();
       assert.equal(new URL(page.url()).pathname, '/bounties/' + escrow.toLowerCase());
       await page.getByRole('heading', { name: csv, exact: true }).waitFor();
+      await openPanel(page, 'revisions');
       await page.getByRole('heading', { name: 'Registered revisions' }).waitFor();
       assert.ok(await page.getByText('Fixture identity').count() > 0);
       await page.locator('.identity summary').first().click();
@@ -71,7 +74,9 @@ export async function openSpectator(app: FastifyInstance) {
       await phone.getByRole('heading', { name: csv, exact: true }).waitFor();
       await width(phone);
       await phone.screenshot({ path: folder + '/03-csv-island-mobile.png', fullPage: true });
-      await page.getByRole('link', { name: '← Bounty Board' }).click();
+      await page.keyboard.press('Escape');
+      await page.getByRole('link', { name: '← Main Island' }).click();
+      await openPanel(page, 'bounty-board');
       await page.getByRole('link', { name: 'Visit ' + csv }).waitFor();
       await page.waitForFunction(() => document.querySelector('.network-connected'));
       if (!feedQueries.some(cursor => cursor > 0)) {
@@ -85,43 +90,50 @@ export async function openSpectator(app: FastifyInstance) {
     async prize(escrow: string, status: string, screenshot?: string) {
       const pathname = '/bounties/' + escrow.toLowerCase();
       if (new URL(page.url()).pathname !== pathname) await page.goto(url + pathname);
+      await openPanel(page, 'prize-desk');
       const desk = page.locator('#prize-desk');
       await desk.getByText(status, { exact: true }).waitFor();
       if (screenshot) await page.screenshot({ path: folder + '/' + screenshot, fullPage: true });
     },
     async overlap(a: string, b: string) {
       await page.goto(url + '/island');
+      await openPanel(page, 'radio');
+      await page.locator('#radio li').filter({ hasText: token }).getByText('Revision 2', { exact: true }).waitFor();
+      await openPanel(page, 'bounty-board');
       const csvCard = page.locator('.bounty-card').filter({ hasText: csv });
       const tokenCard = page.locator('.bounty-card').filter({ hasText: token });
       await csvCard.getByText('Paid', { exact: true }).waitFor();
       await tokenCard.getByText('On-chain window open').waitFor();
-      await page.locator('#radio li').filter({ hasText: token }).getByText('Revision 2', { exact: true }).waitFor();
       assert.equal(await csvCard.getByRole('link', { name: 'Visit ' + csv }).getAttribute('href'), '/bounties/' + a.toLowerCase());
       await page.screenshot({ path: folder + '/06-a-paid-b-open.png', fullPage: true });
       await tokenCard.getByRole('link', { name: 'Visit ' + token }).click();
       assert.equal(new URL(page.url()).pathname, '/bounties/' + b.toLowerCase());
       await page.getByText('On-chain window open').waitFor();
+      await openPanel(page, 'revisions');
       await page.locator('#revisions').getByText('r2', { exact: true }).waitFor();
       await page.screenshot({ path: folder + '/07-b-revision-after-a.png', fullPage: true });
     },
     async results(b: string, expectedTx: string) {
       const pathname = '/bounties/' + b.toLowerCase();
       await page.goto(url + pathname);
+      await openPanel(page, 'prize-desk');
       const desk = page.locator('#prize-desk');
       await desk.getByText('Confirmed payout', { exact: true }).waitFor();
       await desk.getByText(expectedTx, { exact: true }).waitFor();
       await desk.getByRole('link', { name: 'Winning revision 2' }).waitFor();
-      const rankings = page.locator('#leaderboard');
-      await rankings.getByText('Smallest fully correct registered source.', { exact: true }).waitFor();
-      await rankings.getByText('Missed at least one final case and was excluded from the size ranking.').waitFor();
       const evidenceLink = await desk.getByRole('link', { name: 'Open receipt evidence' }).getAttribute('href');
       assert.equal(evidenceLink, '/v1/bounties/' + b.toLowerCase() + '/leaderboard');
       const evidence = await (await page.request.get(url + evidenceLink)).json();
       assert.equal(evidence.settlement.tx_hash, expectedTx);
       assert.equal(evidence.settlementEvidence, 'confirmed');
       await page.screenshot({ path: folder + '/08-b-final-desktop.png', fullPage: true });
+      await openPanel(page, 'leaderboard');
+      const rankings = page.locator('#leaderboard');
+      await rankings.getByText('Smallest fully correct registered source.', { exact: true }).waitFor();
+      await rankings.getByText('Missed at least one final case and was excluded from the size ranking.').waitFor();
+      await page.keyboard.press('Escape');
 
-      await phone.goto(url + pathname);
+      await phone.goto(url + pathname + '#prize-desk');
       await phone.locator('#prize-desk').getByText('Confirmed payout', { exact: true }).waitFor();
       await width(phone);
       await phone.screenshot({ path: folder + '/09-b-final-mobile.png', fullPage: true });
@@ -134,6 +146,7 @@ export async function openSpectator(app: FastifyInstance) {
       await page.getByRole('button', { name: 'Reconnect' }).click();
       await page.waitForFunction(() => document.querySelector('.network-connected'));
       await page.reload();
+      await openPanel(page, 'prize-desk');
       await page.locator('#prize-desk').getByText(expectedTx, { exact: true }).waitFor();
 
       const empty = await page.context().newPage();

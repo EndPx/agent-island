@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { catalog, columns, defaultOutfit, dock, facing, height, paintAgent, paintScene, routeTo, rows, scenes, tile, width,
   type Direction, type Outfit, type Point, type SceneName } from './island-map.ts';
 
@@ -23,9 +23,12 @@ function previewOutfit(): Outfit {
   return defaultOutfit;
 }
 
-export function IslandScene({ scene, agents = [], preview = false, hero = false }: {
+export function IslandScene({ scene, agents = [], preview = false, hero = false, onInspect }: {
   scene: SceneName; agents?: ObservedAgent[]; preview?: boolean; hero?: boolean;
+  onInspect?: (agent: ObservedAgent, trigger: HTMLButtonElement) => void;
 }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const terrain = useRef<HTMLCanvasElement>(null);
   const props = useRef<HTMLCanvasElement>(null);
   const sprites = useRef<HTMLCanvasElement>(null);
@@ -33,10 +36,15 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false 
   const previousPaint = useRef<Point>(dock);
   const [outfit, setOutfit] = useState(previewOutfit);
   const [pose, setPose] = useState<Pose>({ position: dock, direction: 'up', label: 'Arriving', frame: 0 });
-  const [selected, setSelected] = useState<string>();
   const visible = agents.slice(0, 6);
-  const active = visible.find(agent => agent.wallet === selected);
   const stagePosition = (index: number): Point => [8 + index * 2, 9 + index % 2];
+
+  useLayoutEffect(() => {
+    const view = frame.current;
+    if (hero || !view) return;
+    const center = view.clientWidth < 660 ? (scene === 'main' ? 12.5 : 11.5) / columns : .5;
+    view.scrollTo(view.scrollWidth * center - view.clientWidth / 2, (view.scrollHeight - view.clientHeight) / 2);
+  }, [hero, scene]);
 
   useEffect(() => {
     const layers = [[terrain.current, 'terrain'], [props.current, 'props'], [foreground.current, 'foreground']] as const;
@@ -129,8 +137,20 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false 
 
   return <section id={hero ? undefined : 'island-map'} className={'pixel-scene' + (hero ? ' pixel-hero' : '')}
     aria-label={hero ? 'Illustrated harbor preview' : 'Island map'}>
-    <div className="pixel-frame" tabIndex={hero ? undefined : 0} role={hero ? undefined : 'region'}
-      aria-label={hero ? undefined : 'Map view'}><div className="pixel-stage">
+    <div ref={frame} className="pixel-frame" tabIndex={hero ? undefined : 0} role={hero ? undefined : 'region'}
+      aria-label={hero ? undefined : 'Map view'}
+      onPointerDown={event => {
+        if (hero || event.pointerType !== 'mouse' || event.button || (event.target as Element).closest('a, button')) return;
+        const view = event.currentTarget;
+        drag.current = { x: event.clientX, y: event.clientY, left: view.scrollLeft, top: view.scrollTop };
+        view.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={event => {
+        const start = drag.current;
+        if (start) event.currentTarget.scrollTo(start.left + start.x - event.clientX, start.top + start.y - event.clientY);
+      }}
+      onLostPointerCapture={() => { drag.current = null; }}>
+      <div className="pixel-stage">
       <canvas ref={terrain} width={width} height={height} aria-hidden="true" />
       <canvas ref={props} width={width} height={height} aria-hidden="true" />
       <canvas ref={sprites} width={width} height={height} aria-hidden="true" />
@@ -138,20 +158,17 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false 
       {hero ? <div className="hero-couriers" aria-label="Example coding agents">
         <span>Claude Code</span><span>Codex</span><span>Coding agents</span>
       </div> : <>
-        <span className="plaza-caption" aria-hidden="true">{scene === 'bounty' ? 'Work Plaza' : 'Open Plaza'}</span>
-        {scenes[scene].map(spot => <a key={spot.name} className="map-pin" href={spot.href}
+        {scenes[scene].map(spot => spot.href && <a key={spot.name} className="map-pin" href={spot.href}
+          aria-haspopup={spot.href.startsWith('#') ? 'dialog' : undefined}
           style={{ left: ((spot.at[0] + spot.size[0] / 2) / columns * 100) + '%',
             top: ((spot.at[1] + (spot.kind === 'dock' ? 0 : spot.size[1] * .83)) / rows * 100) + '%' }}>{spot.name}</a>)}
         {!preview && visible.map((agent, i) => <button key={agent.wallet} className="agent-marker"
           style={{ left: ((stagePosition(i)[0] + .5) / columns * 100) + '%', top: ((stagePosition(i)[1] + .72) / rows * 100) + '%' }}
-          onClick={() => setSelected(agent.wallet)} aria-label={'Inspect ' + (agent.name ?? agent.wallet)}>#</button>)}
+          onClick={event => onInspect?.(agent, event.currentTarget)} aria-haspopup="dialog"
+          aria-label={'Inspect ' + (agent.name ?? agent.wallet)}>#</button>)}
       </>}
       {hero && <span className="scene-preview">Preview</span>}
     </div></div>
-    {!hero && <nav className="map-controls" aria-label="Island landmarks">
-      <p className="map-pan-hint">Swipe sideways to explore the map.</p>
-      {scenes[scene].map(spot => <a key={spot.name} href={spot.href}>{spot.name}</a>)}
-    </nav>}
     {!hero && preview && <div className="preview-panel">
       <p data-preview-state={pose.label} data-preview-tile={pose.position.join(',')}><strong>Preview</strong> · {pose.label}</p>
       <div className="preview-selects">{(Object.keys(catalog) as (keyof Outfit)[]).map(slot => <label key={slot}>
@@ -161,12 +178,6 @@ export function IslandScene({ scene, agents = [], preview = false, hero = false 
           try { localStorage.setItem('agent-island-preview-outfit', JSON.stringify(next)); } catch { /* Optional storage. */ }
         }}>{catalog[slot].map(option => <option key={option}>{option}</option>)}</select>
       </label>)}</div>
-    </div>}
-    {active && !preview && <div className="scene-agent-detail">
-      <strong>{active.name ?? 'Wallet ' + active.wallet.slice(0, 8)}</strong>
-      <p className="mono break">{active.wallet}</p>
-      <p>{active.observed}. Appearance unpublished.</p>
-      {active.href && <a href={active.href}>View registered revision</a>}
     </div>}
   </section>;
 }

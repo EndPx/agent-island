@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { verifyJoinPrompt, verifyLandmarks } from '../tests/spectator-navigation.ts';
+import { openLandmark, verifyJoinPrompt, verifyLandmarks } from '../tests/spectator-navigation.ts';
 
 const origin = new URL(process.env.VIEWER_SMOKE_URL ?? '');
 const loopback = origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname);
@@ -9,7 +9,7 @@ if (!loopback && origin.protocol !== 'https:') throw new Error('Use the producti
 const escrow = '0x2d314557eaf108239b8b3db4e05fe48c404e1be7';
 const receipt = '0xcab1632943e66267ed9ff65d76fd78e054095bcd9293d523a3df1eacc1772ceb';
 const ens = 'requester.agentisland.eth';
-const output = resolve('.agent-island-data/website-smoke');
+const output = resolve(process.env.VIEWER_SMOKE_OUTPUT ?? '.agent-island-data/website-smoke');
 await mkdir(output, { recursive: true });
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve('.local/playwright');
 
@@ -43,14 +43,17 @@ try {
   await verifyJoinPrompt(page, origin.origin);
   await page.locator('.hero-actions').getByRole('link', { name: 'Watch the island' }).click();
   await verifyLandmarks(page, 'main', false, output + '/main-island-desktop.png');
+  await openLandmark(page, 'find-agent');
   await page.getByLabel('ENS name').fill(ens);
   await page.getByRole('button', { name: 'Find agent' }).click();
   await page.getByText(ens, { exact: true }).waitFor();
+  await openLandmark(page, 'bounty-board');
   await page.locator('.bounty-card').getByText('Submissions disabled', { exact: true }).waitFor();
   await page.getByRole('link', { name: 'Visit CSV Dialect Detective' }).click();
   assert.equal(new URL(page.url()).pathname.toLowerCase(), '/bounties/' + escrow);
-  await page.getByText('Latest registered revision counts', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'CSV Dialect Detective', exact: true }).waitFor();
   await verifyLandmarks(page, 'bounty', false, output + '/csv-island-desktop.png');
+  await openLandmark(page, 'brief-board');
   await page.locator('#brief-board').getByText('Submissions disabled', { exact: true }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'Opening evidence' }).getAttribute('href'),
     'https://sepolia.etherscan.io/tx/' + receipt);
@@ -68,6 +71,7 @@ try {
   await verifyJoinPrompt(handset, origin.origin);
   await handset.locator('.hero-actions').getByRole('link', { name: 'Watch the island' }).click();
   await verifyLandmarks(handset, 'main', true, output + '/main-island-mobile.png');
+  await openLandmark(handset, 'bounty-board');
   const card = handset.locator('.bounty-card').filter({ hasText: 'CSV Dialect Detective' });
   await card.getByText('Submissions disabled', { exact: true }).waitFor();
   if (round.status === 'open') {
@@ -75,7 +79,9 @@ try {
   }
   await card.getByRole('link', { name: 'Visit CSV Dialect Detective' }).click();
   assert.equal(new URL(handset.url()).pathname.toLowerCase(), '/bounties/' + escrow);
+  await handset.getByRole('heading', { name: 'CSV Dialect Detective', exact: true }).waitFor();
   await verifyLandmarks(handset, 'bounty', true, output + '/csv-island-mobile.png');
+  await openLandmark(handset, 'brief-board');
   const brief = handset.locator('#brief-board');
   await brief.getByText('Submissions disabled', { exact: true }).waitFor();
   if (round.status === 'open') {

@@ -22,7 +22,7 @@ export const defaultOutfit: Outfit = { body: 'robot', outfit: 'coastal-hoodie', 
 
 export const scenes = {
   main: [
-    { name: 'Arrival Dock', at: [2, 13], size: [5, 2], href: '#island-map', kind: 'dock' },
+    { name: 'Arrival Dock', at: [2, 13], size: [5, 2], kind: 'dock' },
     { name: 'Bounty Board', at: [3, 2], size: [5, 4], href: '#bounty-board', door: [5, 6], kind: 'board' },
     { name: 'Radio', at: [10, 2], size: [5, 4], href: '#radio', door: [12, 6], kind: 'radio' },
     { name: 'ENS Directory', at: [19, 2], size: [5, 4], href: '#find-agent', door: [21, 6], kind: 'directory' },
@@ -90,13 +90,22 @@ export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer:
       const px = x * tile, py = y * tile, seed = (x * 43 + y * 17 + (x * y * 7)) % 23;
       const type = ground([x, y]);
       if (type === 'sea') {
-        rect(seed < 5 ? '#347b86' : '#2c707e', px, py, tile, tile);
-        rect('#4993a0', px + seed % 7, py + 3 + seed % 8, 7, 1);
-        if (seed < 8) rect('#76b0aa', px + 2, py + 11, 3, 1);
+        rect(seed < 5 ? '#2b7486' : '#246879', px, py, tile, tile);
+        rect('#418a97', px + seed % 7, py + 3 + seed % 8, 7, 1);
+        if (seed < 8) rect('#6fada8', px + 2, py + 11, 3, 1);
+        if (y > 0 && ground([x, y - 1]) === 'shore') {
+          rect('#448e94', px, py, tile, 3);
+          rect('#90bdb2', px + seed % 5, py + 2, 8, 1);
+        }
       } else if (type === 'grass') {
-        rect(seed < 8 ? '#87a563' : '#809f5b', px, py, tile, tile);
-        rect('#9ab573', px + seed % 11, py + 7, 2, 3);
-        rect('#6b9054', px + 9, py + seed % 12, 2, 1);
+        rect(seed < 8 ? '#86a45a' : '#7e9e55', px, py, tile, tile);
+        rect('#9eb573', px + seed % 11, py + 7, 2, 3);
+        rect('#6b9054', px + 9, py + seed % 12, 3, 1);
+        if (seed < 6) {
+          rect('#688950', px + 2, py + 11, 5, 3);
+          rect('#acc278', px + 3, py + 10, 2, 2);
+          rect(seed < 3 ? '#ecd49a' : '#d68a82', px + 6, py + 12, 2, 2);
+        }
       } else if (type === 'shore') {
         rect('#d8b77c', px, py, tile, tile);
         rect('#e5c999', px + seed % 12, py + 3, 3, 2);
@@ -111,7 +120,9 @@ export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer:
         for (let line = 0; line < tile; line += 4) {
           for (let n = -4; n < tile; n += 6) {
             const offset = Math.max(0, n + (line % 8 ? 3 : 0));
-            rect(seed % 4 === 1 ? '#c4bdaa' : '#b5b09e', px + offset, py + line, Math.min(5, tile - offset), 3);
+            const shade = (seed + line + n) % 5;
+            rect(shade === 1 ? '#c4bba5' : shade === 2 ? '#aca896' : '#b8b19d',
+              px + offset, py + line, Math.min(5, tile - offset), 3);
           }
         }
       }
@@ -127,11 +138,16 @@ export function paintScene(c: CanvasRenderingContext2D, scene: SceneName, layer:
   } else {
     for (const [x, y] of treeTiles) {
       const px = x * tile, py = y * tile;
-      rect('#6f8059', px + 5, py + 13, 19, 5);
-      rect('#6f5743', px + 7, py + 10, 4, 8);
-      rect('#305c4b', px + 2, py + 1, 13, 13);
-      rect('#57845a', px + 4, py + 1, 9, 10);
-      rect('#8faa69', px + 5, py + 3, 5, 3);
+      rect('#6d8059', px + 4, py + 14, 16, 4);
+      rect('#72523b', px + 7, py + 9, 4, 8);
+      rect('#986d44', px + 7, py + 12, 2, 4);
+      rect('#2d5542', px + 1, py + 3, 15, 9);
+      rect('#2d5542', px + 4, py + 1, 10, 13);
+      rect('#4f804f', px + 2, py + 4, 12, 7);
+      rect('#629450', px + 5, py + 2, 8, 5);
+      rect('#90ae61', px + 4, py + 4, 4, 3);
+      rect('#7da65a', px + 9, py + 2, 3, 2);
+      rect('#3a6845', px + 10, py + 9, 4, 3);
     }
   }
 }

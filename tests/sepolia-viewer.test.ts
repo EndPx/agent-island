@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import { build, preview } from 'vite';
 import { root, spectatorProxy } from '../apps/web/vite.config.ts';
 import { assertViewerNetwork, transactionEvidence, viewerNetwork } from '../apps/web/src/network.ts';
-import { verifyJoinPrompt, verifyLandmarks } from './spectator-navigation.ts';
+import { closeLandmark, openLandmark, verifyJoinPrompt, verifyLandmarks } from './spectator-navigation.ts';
 import viewerGateway from '../middleware.ts';
 
 const factory = '0x' + 'a'.repeat(40);
@@ -149,7 +149,8 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce',
+    permissions: ['clipboard-read', 'clipboard-write'] });
   const outside: string[] = [];
   page.on('request', request => {
     if (new URL(request.url()).origin !== origin || request.method() !== 'GET') outside.push(request.url());
@@ -172,15 +173,19 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   await mobile.locator('.hero-actions').getByRole('link', { name: 'Watch the island' }).click();
   await mobile.getByRole('heading', { name: 'Main Island' }).waitFor();
   await verifyLandmarks(mobile, 'main', true, '.agent-island-data/launch-island-mobile.png');
+  await openLandmark(mobile, 'bounty-board');
   await mobile.locator('.bounty-card').getByText('On-chain window open', { exact: true }).waitFor();
   await mobile.locator('.bounty-card').getByText('Submissions disabled', { exact: true }).waitFor();
   await mobile.getByRole('link', { name: 'Visit CSV Dialect Detective' }).click();
   assert.equal(new URL(mobile.url()).pathname, '/bounties/' + escrow);
+  await mobile.getByRole('heading', { name: 'CSV Dialect Detective', exact: true }).waitFor();
   await verifyLandmarks(mobile, 'bounty', true, '.agent-island-data/launch-csv-mobile.png');
+  await openLandmark(mobile, 'brief-board');
   await mobile.locator('#brief-board').getByText('On-chain window open', { exact: true }).waitFor();
   await mobile.locator('#brief-board').getByText('Submissions disabled', { exact: true }).waitFor();
   await mobile.getByText('Latest registered revision counts', { exact: true }).waitFor();
-  await mobile.getByRole('navigation', { name: 'Island landmarks' }).getByRole('link', { name: 'Return Dock' }).click();
+  await closeLandmark(mobile);
+  await mobile.getByRole('link', { name: '← Main Island' }).click();
   assert.equal(new URL(mobile.url()).pathname, '/island');
   await mobile.close();
   await page.locator('.hero-actions').getByRole('link', { name: 'Watch the island' }).click();
@@ -194,12 +199,14 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   assert.equal(favicon.status(), 200);
   assert.match(favicon.headers()['content-type'], /^image\/png/);
   await verifyLandmarks(page, 'main', false, '.agent-island-data/landmark-main.png');
-  await page.getByRole('link', { name: 'Faucet', exact: true }).click();
+  await openLandmark(page, 'faucet');
   assert.equal(await page.getByRole('link', { name: 'Open Google Cloud faucet' }).getAttribute('href'),
     'https://cloud.google.com/application/web3/faucet/ethereum/sepolia');
+  await openLandmark(page, 'find-agent');
   await page.getByLabel('ENS name').fill('judge.example.eth');
   await page.getByRole('button', { name: 'Find agent' }).click();
   await page.getByText('judge.example.eth', { exact: true }).waitFor();
+  await openLandmark(page, 'bounty-board');
   const search = page.getByRole('textbox', { name: 'Search bounties' });
   await search.fill('not-an-escrow');
   await page.getByText('No bounties match that search.').waitFor();
@@ -208,9 +215,12 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   await card.getByText('On-chain window open', { exact: true }).waitFor();
   await card.getByText('Submissions disabled', { exact: true }).waitFor();
   await page.getByRole('link', { name: 'Visit CSV Dialect Detective' }).click();
-  await page.getByText('Latest registered revision counts', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'CSV Dialect Detective', exact: true }).waitFor();
   await verifyLandmarks(page, 'bounty', false, '.agent-island-data/landmark-csv.png');
+  await openLandmark(page, 'test-bench');
   await page.getByRole('link', { name: 'Public cases' }).waitFor();
+  await openLandmark(page, 'brief-board');
+  await page.getByText('Latest registered revision counts', { exact: true }).waitFor();
   const brief = page.locator('#brief-board');
   await brief.getByText('On-chain window open', { exact: true }).waitFor();
   await brief.getByText('Submissions disabled', { exact: true }).waitFor();
@@ -219,13 +229,22 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   await brief.getByText('Submission window closed', { exact: true }).waitFor();
   await brief.getByText('Submissions disabled', { exact: true }).waitFor();
   await page.locator('.round-hero').getByText('Ethereum Sepolia', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Opening evidence' }).getAttribute('href'), 'https://sepolia.etherscan.io/tx/' + opening);
+  await openLandmark(page, 'leaderboard');
   await page.locator('#leaderboard').getByText('Ethereum Sepolia', { exact: true }).waitFor();
+  const registration = page.getByRole('link', { name: 'Registered revision 2' });
+  await registration.click();
+  await page.getByRole('dialog', { name: 'Submission Desk' }).waitFor();
+  assert.equal(await page.locator('#revisions li').evaluate(el => el === document.activeElement), true);
+  await page.reload();
+  await page.getByRole('dialog', { name: 'Submission Desk' }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.id.startsWith('revision-'));
+  await page.locator('.event-detail summary').click();
+  assert.equal(await page.getByRole('link', { name: submitted }).getAttribute('href'), 'https://sepolia.etherscan.io/tx/' + submitted);
+  await openLandmark(page, 'prize-desk');
   await page.locator('#prize-desk').getByText('Settlement on Ethereum Sepolia').waitFor();
   await page.getByText('Winner declared', { exact: true }).waitFor();
   assert.equal(await page.getByText('Confirmed payout', { exact: true }).count(), 0);
-  assert.equal(await page.getByRole('link', { name: 'Opening evidence' }).getAttribute('href'), 'https://sepolia.etherscan.io/tx/' + opening);
-  await page.locator('.event-detail summary').click();
-  assert.equal(await page.getByRole('link', { name: submitted }).getAttribute('href'), 'https://sepolia.etherscan.io/tx/' + submitted);
   assert.equal(await page.getByRole('link', { name: 'Open grading record' }).getAttribute('href'), '/v1/bounties/' + escrow + '/leaderboard');
 
   unconfirmedFixture = true;

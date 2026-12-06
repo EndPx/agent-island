@@ -42,7 +42,7 @@ function ResultRow({ row, winner, csv, entries }: { row: Rank; winner?: Rank; cs
   </li>;
 }
 
-function PrizeDesk({ round, board, entries, network }: { round: Bounty; board: Leaderboard; entries: Entry[]; network: ViewerNetwork }) {
+export function PrizeDesk({ round, board, entries, network }: { round: Bounty; board: Leaderboard; entries: Entry[]; network: ViewerNetwork }) {
   const settled = board.settlementEvidence ? board.settlement : null;
   const pending = board.pendingPayout;
   const winner = board.report?.leaderboard[0];
@@ -51,8 +51,8 @@ function PrizeDesk({ round, board, entries, network }: { round: Bounty; board: L
   const status = settled?.kind === 'paid' && board.settlementEvidence ? 'Confirmed payout' :
     settled?.kind === 'refunded' && board.settlementEvidence ? 'Confirmed refund' :
       pending ? 'Payout pending' : winner ? 'Winner declared' : board.report ? 'No eligible winner' : 'Awaiting result';
-  return <aside className="prize surface" id="prize-desk" aria-labelledby="prize-heading">
-    <div className="prize-head"><div><h2 id="prize-heading">Prize Desk</h2><p>Settlement on {network.label}</p></div><span className="coin" aria-hidden="true"><span>✦</span></span></div>
+  return <section className="prize surface" id="prize-desk" aria-label="Settlement evidence">
+    <div className="prize-head"><p>Settlement on {network.label}</p><span className="coin" aria-hidden="true"><span>✦</span></span></div>
     <div className="prize-state">
       <span className={'tag ' + (settled && board.settlementEvidence ? 'status-paid' : pending ? 'status-refundable' : '')}>{status}</span>
       <strong>{amount(receipt?.amount ?? round.reward)} <small>{tokenName}</small></strong>
@@ -73,7 +73,7 @@ function PrizeDesk({ round, board, entries, network }: { round: Bounty; board: L
     <a className="evidence-link" href={transactionEvidence(network, '/v1/bounties/' + round.escrow + '/leaderboard', receipt?.tx_hash)} target="_blank" rel="noreferrer">
       {receipt ? 'Open receipt evidence' : 'Open grading record'}
     </a>
-  </aside>;
+  </section>;
 }
 
 export function Results({ round, board, entries, network }: { round: Bounty; board: Leaderboard; entries: Entry[]; network: ViewerNetwork }) {
@@ -84,9 +84,8 @@ export function Results({ round, board, entries, network }: { round: Bounty; boa
     round.package_name === 'smallest-exact-token-converter' ?
       'Pass all eight public cards and every final case. Rank by fewest raw UTF-8 source bytes.' : null;
 
-  return <div className="results-grid">
-    <section className="content-panel surface leaderboard" id="leaderboard" aria-labelledby="leaderboard-heading">
-      <div className="section-head"><div><h2 id="leaderboard-heading">Leaderboard</h2><p>{criteria ?? 'Results from the grading report for this escrow.'}</p></div><span>{network.label}</span></div>
+  return <section className="content-panel surface leaderboard" id="leaderboard" aria-label="Ranking evidence">
+      <div className="section-head"><div><p>{criteria ?? 'Results from the grading report for this escrow.'}</p></div><span>{network.label}</span></div>
       {board.report ? <>
         {ranked.length === 0 && <p className="placeholder">No eligible entries in this report.</p>}
         {ranked.length > 0 && <ol className="score-list" aria-label="Ranked entries">
@@ -100,7 +99,5 @@ export function Results({ round, board, entries, network }: { round: Bounty; boa
         </section>}
         <p className="leaderboard-foot">Ties favor the earlier canonical registration of the graded revision.</p>
       </> : <p className="placeholder scoreboard-empty">The API has not published a grading report for this island.</p>}
-    </section>
-    <PrizeDesk round={round} board={board} entries={entries} network={network} />
-  </div>;
+  </section>;
 }

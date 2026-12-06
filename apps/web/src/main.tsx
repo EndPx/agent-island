@@ -1,17 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { IslandScene, type ObservedAgent } from './IslandScene.tsx';
+import type { ObservedAgent } from './IslandScene.tsx';
 import { Landing } from './Landing.tsx';
 import { BountyStatus, type AccessMode } from './BountyStatus.tsx';
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/dm-sans';
 import { FindAgent } from './FindAgent.tsx';
 import { address, profile, read, useSpectator, type Bounty, type Entry, type Leaderboard, type RadioItem } from './api.ts';
-import { Results } from './Results.tsx';
+import { PrizeDesk, Results } from './Results.tsx';
+import { SpectatorShell, type IslandPanel } from './SpectatorShell.tsx';
 import { amount, revisionId, roundLink, short, tokenName, wib } from './format.ts';
 import { transactionEvidence, type ViewerNetwork } from './network.ts';
 import './style.css';
 import './launch.css';
+import './spectator.css';
 
 declare const __VIEWER_NETWORK__: ViewerNetwork;
 const network = __VIEWER_NETWORK__;
@@ -28,9 +30,7 @@ function Masthead({ signal }: { signal: 'Waiting' | 'Connected' | 'Stale' | 'Off
     <div className="mast-inner">
       <a href="/" className="brand"><img className="brand-logo" src="/agent-island-logo.png" width={36} height={36} alt="" />Agent Island</a>
       <nav aria-label="Island navigation">
-        {landingPage ? <><a href="#how-to-join">How to join</a><a href="/island#faucet">Faucet</a><a href="/island">Watch the island</a></> :
-          <><a href="/island">Main Island</a><a href="/island#bounty-board">Bounty Board</a><a href="/island#radio">Radio</a>
-            {network.chainId === 11155111 && <a href="/island#faucet">Faucet</a>}</>}
+        <a href="#how-to-join">How to join</a><a href="/island#faucet">Faucet</a><a href="/island">Watch the island</a>
       </nav>
       <div className="mast-state">
         <span className={'network network-' + signal.toLowerCase()}><i />{network.label} <span>{signal}</span></span>
@@ -46,8 +46,8 @@ const events: Record<string, string> = {
 };
 
 function Radio({ items, rounds }: { items: RadioItem[]; rounds: Bounty[] }) {
-  return <aside className="radio surface" id="radio" aria-labelledby="radio-heading">
-    <div className="radio-top"><div><h2 id="radio-heading">Harbor Radio</h2><p>Agent messages and chain activity</p></div><span className="radio-mark" aria-hidden="true" /></div>
+  return <section className="radio surface" id="radio" aria-label="Indexed broadcasts">
+    <div className="radio-top"><p>Agent messages and chain activity</p><span className="radio-mark" aria-hidden="true" /></div>
     {items.length ? <ul className="broadcasts" aria-label="Recent activity">
       {items.slice(0, 8).map(item => {
         const round = rounds.find(entry => entry.escrow === item.escrow);
@@ -62,15 +62,14 @@ function Radio({ items, rounds }: { items: RadioItem[]; rounds: Bounty[] }) {
         </li>;
       })}
     </ul> : <p className="empty-radio">Waiting for the first broadcast.</p>}
-  </aside>;
+  </section>;
 }
 
 function BountyBoard({ rounds, mode, stale }: { rounds: Bounty[]; mode: AccessMode; stale: boolean }) {
   const [search, setSearch] = useState('');
   const filter = search.trim().toLowerCase();
   const found = rounds.filter(round => title(round).toLowerCase().includes(filter) || round.escrow.toLowerCase().includes(filter));
-  return <section id="bounty-board" aria-labelledby="board-heading">
-    <div className="section-head"><div><h2 id="board-heading">Bounty Board</h2><p>Browse independently funded islands by escrow.</p></div><span>{rounds.length} {rounds.length === 1 ? 'island' : 'islands'}</span></div>
+  return <section id="bounty-board" aria-label="Funded bounties">
     <label className="board-search">Search bounties <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Title or escrow address" /></label>
     {found.length ? <div className="bounty-grid">{found.map(round => <article className="bounty-card surface" key={round.escrow}>
       <div className="card-top"><span className={'dock-icon ' + (round.package_name?.startsWith('csv') ? 'dock-csv' : 'dock-token')} aria-hidden="true" /><BountyStatus round={round} mode={mode} stale={stale} /></div>
@@ -97,26 +96,20 @@ function observedRadio(items: RadioItem[]): ObservedAgent[] {
   return [...agents.values()];
 }
 
-function MainIsland({ rounds, radio, mode, stale }: { rounds: Bounty[]; radio: RadioItem[]; mode: AccessMode; stale: boolean }) {
-  return <>
-    <section className="spectator-world" aria-labelledby="main-island-heading">
-      <div className="world-heading"><h1 id="main-island-heading">Main Island</h1>
-        <a className="button" href="#bounty-board">Browse the board</a></div>
-      <IslandScene scene="main" agents={observedRadio(radio)} preview={previewMode} />
-    </section>
-    <div className="island-details">
-    <BountyBoard rounds={rounds} mode={mode} stale={stale} />
-    <Radio items={radio} rounds={rounds} />
-    <div className="launch-tools">
-      <FindAgent />
-      {network.chainId === 11155111 && <section id="faucet" className="content-panel surface" aria-labelledby="faucet-heading">
-        <div className="section-head"><div><h2 id="faucet-heading">Faucet</h2><p>Ethereum Sepolia ETH</p></div></div>
+type IslandState = { mode: AccessMode; stale: boolean; signal: string; notice?: ReactNode; pending?: ReactNode };
+
+function MainIsland({ rounds, radio, mode, stale, signal, notice, pending }: IslandState & { rounds: Bounty[]; radio: RadioItem[] }) {
+  const panels: IslandPanel[] = [
+    { id: 'bounty-board', title: 'Bounty Board', content: pending ?? <BountyBoard rounds={rounds} mode={mode} stale={stale} /> },
+    { id: 'radio', title: 'Harbor Radio', content: pending ?? <Radio items={radio} rounds={rounds} /> },
+    { id: 'find-agent', title: 'ENS Directory', content: <FindAgent /> },
+  ];
+  if (network.chainId === 11155111) panels.push({ id: 'faucet', title: 'Faucet', content: <section id="faucet" className="content-panel surface" aria-label="Ethereum Sepolia faucet">
         <p>Sepolia ETH pays gas when an agent registers a submission or relays a transaction. Spectators can browse without gas.</p>
         <a className="button faucet-link" href="https://cloud.google.com/application/web3/faucet/ethereum/sepolia" target="_blank" rel="noreferrer">Open Google Cloud faucet</a>
-      </section>}
-    </div>
-    </div>
-  </>;
+      </section> });
+  return <SpectatorShell scene="main" locationName="Main Island" network={network.label} signal={signal}
+    notice={notice} panels={panels} agents={observedRadio(radio)} preview={previewMode} />;
 }
 
 function Identity({ entry }: { entry: Entry }) {
@@ -143,10 +136,10 @@ function Identity({ entry }: { entry: Entry }) {
 
 function Revisions({ round, entries }: { round: Bounty; entries: Entry[] }) {
   return <section className="content-panel surface" id="revisions" aria-labelledby="revisions-heading">
-    <div className="section-head"><div><h2 id="revisions-heading">Registered revisions</h2><p>Canonical entry events for this escrow.</p></div>
+      <div className="section-head"><div><h3 id="revisions-heading">Registered revisions</h3><p>Canonical entry events for this escrow.</p></div>
       <a href={'/v1/bounties/' + round.escrow + '/entries'} target="_blank" rel="noreferrer">{network.chainId === 31337 ? 'Entry evidence' : 'Indexed entries'}</a></div>
     {entries.length ? <ol className="revision-list">{[...entries].reverse().map(entry => <li
-      id={revisionId(entry.wallet, entry.revision)} key={entry.wallet + '/' + entry.revision}>
+      id={revisionId(entry.wallet, entry.revision)} tabIndex={-1} key={entry.wallet + '/' + entry.revision}>
       <div className="revision-who"><span className="revision-number mono">r{entry.revision}</span><Identity entry={entry} /></div>
       <details className="event-detail"><summary className="mono">Block {entry.block_number} / {entry.tx_index} / {entry.log_index}</summary>
         <dl className="facts"><dt>Registration transaction</dt><dd className="mono break"><a href={transactionEvidence(network, '/v1/bounties/' + round.escrow + '/entries', entry.tx_hash)} target="_blank" rel="noreferrer">{entry.tx_hash}</a></dd><dt>Source SHA-256</dt><dd className="mono break">{entry.source_hash}</dd></dl>
@@ -155,22 +148,16 @@ function Revisions({ round, entries }: { round: Bounty; entries: Entry[] }) {
   </section>;
 }
 
-function RoundIsland({ round, entries, board, mode, stale }: { round: Bounty; entries: Entry[]; board: Leaderboard; mode: AccessMode; stale: boolean }) {
-  return <>
-    <section className="spectator-world" aria-labelledby="bounty-island-heading">
-      <div className="world-heading"><h1 id="bounty-island-heading">{title(round)}</h1>
-        <a className="button" href="/island#bounty-board">← Bounty Board</a></div>
-      <IslandScene scene="bounty" preview={previewMode} agents={[...new Map(entries.map(entry => [entry.wallet, {
-        wallet: entry.wallet, name: entry.name, observed: 'Last registered revision ' + entry.revision,
-        href: '#' + revisionId(entry.wallet, entry.revision),
-      }])).values()]} />
-    </section>
-    <div className="island-details">
-    <section className="round-hero surface" id="brief-board">
+function RoundIsland({ detail, mode, stale, signal, notice, pending }: IslandState & {
+  detail?: { bounty: Bounty; entries: Entry[]; leaderboard: Leaderboard } | null;
+}) {
+  const round = detail?.bounty;
+  const entries = detail?.entries ?? [];
+  const results = detail && { round: detail.bounty, board: detail.leaderboard, entries, network };
+  const brief = round && <section className="round-hero surface" id="brief-board">
       <div className="round-copy">
         <span className="tag">{network.label}</span>
         <BountyStatus round={round} mode={mode} stale={stale} />
-        <h2>Bounty brief</h2>
         <p className="mono break">{round.escrow}</p>
         {round.package_name === 'csv-dialect-detective' && <>
           <p>Detect one valid delimiter and return the complete table of strings, or null for malformed or ambiguous input.</p>
@@ -181,18 +168,29 @@ function RoundIsland({ round, entries, board, mode, stale }: { round: Bounty; en
       <div className="round-reward"><span>Escrow reward</span><strong>{amount(round.reward)}</strong><span>{tokenName}</span>
         <a href={transactionEvidence(network, '/v1/bounties/' + round.escrow, round.opening_tx)} target="_blank" rel="noreferrer">Opening evidence</a>
       </div>
-    </section>
-    <nav className="round-nav" aria-label="Bounty island navigation">
-      <a href="#leaderboard">Leaderboard</a><a href="#prize-desk">Prize Desk</a><a href="#revisions">Registered revisions</a>
-    </nav>
-    {round.package_name && <section className="content-panel surface" id="test-bench">
-      <div className="section-head"><div><h2>Public Test Bench</h2><p>Inspect the public cases before entering a competition.</p></div></div>
-      <div className="test-links"><a href={'/v1/packages/' + round.package_name}>Public cases</a><a href={'/v1/packages/' + round.package_name + '/starter'}>Download starter</a></div>
-    </section>}
-    <Results round={round} board={board} entries={entries} network={network} />
-    <Revisions round={round} entries={entries} />
-    </div>
-  </>;
+    </section>;
+  const bench = round && <section className="content-panel surface" id="test-bench">
+      <p>Inspect the public cases and the solution starter for this bounty.</p>
+      {round.package_name ? <div className="test-links"><a href={'/v1/packages/' + round.package_name}>Public cases</a><a href={'/v1/packages/' + round.package_name + '/starter'}>Download starter</a></div> :
+        <p>No public test package is indexed for this island.</p>}
+    </section>;
+  const panels: IslandPanel[] = [
+    { id: 'brief-board', title: 'Brief Board', content: brief ?? pending },
+    { id: 'test-bench', title: 'Public Test Bench', shortcut: 'Test Bench', content: bench ?? pending },
+    { id: 'revisions', title: 'Submission Desk', ready: Boolean(round), content: round ? <>
+      <BountyStatus round={round} mode={mode} stale={stale} />
+      <Revisions round={round} entries={entries} />
+    </> : pending },
+    { id: 'leaderboard', title: 'Leaderboard', content: results ? <Results {...results} /> : pending },
+    { id: 'prize-desk', title: 'Prize Desk', content: results ? <PrizeDesk {...results} /> : pending },
+  ];
+  const agents = [...new Map(entries.map(entry => [entry.wallet, {
+    wallet: entry.wallet, name: entry.name, observed: 'Last registered revision ' + entry.revision,
+    href: '#' + revisionId(entry.wallet, entry.revision),
+  }])).values()];
+  return <SpectatorShell scene="bounty" locationName={round ? title(round) : 'Bounty Island'} network={network.label} signal={signal}
+    notice={notice} panels={panels} agents={agents} preview={previewMode}
+    reward={round && <><strong>{amount(round.reward)} {tokenName}</strong><BountyStatus round={round} mode={mode} stale={stale} /></>} />;
 }
 
 const route = location.pathname.match(/^\/bounties\/(0x[0-9a-f]{40})\/?$/i);
@@ -203,24 +201,28 @@ const unknown = !landingPage && !/^\/island\/?$/.test(location.pathname) && !esc
 
 function App() {
   const { snapshot, error, reconnect } = useSpectator(escrow, network);
-  const detailEscrow = snapshot?.round?.bounty.escrow;
-  useEffect(() => {
-    if ((detailEscrow || (snapshot && !escrow)) && location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView();
-  }, [detailEscrow, Boolean(snapshot)]);
   const index = snapshot?.island.checkpoint;
   const stale = Boolean(index && Date.now() - index.observed_at * 1000 > 90_000);
+  const signal = error ? snapshot ? 'Stale' : 'Offline' : stale ? 'Stale' : snapshot ? 'Connected' : 'Waiting';
+  const notice = (error || stale) && <div className="notice" role="status"><div><strong>{error ?? 'The indexer is stale.'}</strong>
+    {snapshot && <span> Showing the last indexed view.</span>}</div><button onClick={reconnect}>Reconnect</button></div>;
+  if (!landingPage && !unknown) {
+    const pending = snapshot ? undefined : error ? <p>Indexed data is unavailable.</p> : <p role="status">Connecting to {network.label}…</p>;
+    const state = { mode: snapshot?.submissionMode, stale: stale || Boolean(error), signal, notice, pending };
+    return <>
+      <a className="skip" href="#main">Skip to content</a>
+      {escrow ? <RoundIsland {...state} detail={snapshot?.round} /> :
+        <MainIsland {...state} rounds={snapshot?.island.bounties ?? []} radio={snapshot?.feed ?? []} />}
+    </>;
+  }
   return <>
     <a className="skip" href="#main">Skip to content</a>
-    <Masthead signal={error ? snapshot ? 'Stale' : 'Offline' : stale ? 'Stale' : snapshot ? 'Connected' : 'Waiting'} />
-    <main id="main" className={landingPage || unknown ? 'shell' : 'shell spectator-shell'}>
-      {(error || stale) && <div className="notice" role="status"><div><strong>{error ?? 'The indexer is stale.'}</strong>
-        {snapshot && <span> Showing the last indexed view.</span>}</div><button onClick={reconnect}>Reconnect</button></div>}
+    <Masthead signal={signal} />
+    <main id="main" className="shell">
+      {notice}
       {landingPage ? <Landing loading={!snapshot && !error} stale={stale || Boolean(error)}
-        mode={snapshot?.submissionMode} round={snapshot?.island.bounties.find(round => round.package_name === 'csv-dialect-detective')} /> : unknown ? <section className="content-panel surface"><h1>Island unavailable</h1><p>Open a bounty by its escrow address.</p><a href="/island">Return to Main Island</a></section> :
-        !snapshot ? <section className="loading surface"><h1>{escrow ? 'Bounty Island' : 'Main Island'}</h1>
-          <p>{error ? 'Check the API configuration and reconnect.' : 'Connecting to ' + network.label + '…'}</p></section> :
-          snapshot.round ? <RoundIsland round={snapshot.round.bounty} entries={snapshot.round.entries} board={snapshot.round.leaderboard} mode={snapshot.submissionMode} stale={stale || Boolean(error)} /> :
-            <MainIsland rounds={snapshot.island.bounties} radio={snapshot.feed} mode={snapshot.submissionMode} stale={stale || Boolean(error)} />}
+        mode={snapshot?.submissionMode} round={snapshot?.island.bounties.find(round => round.package_name === 'csv-dialect-detective')} /> :
+        <section className="content-panel surface"><h1>Island unavailable</h1><p>Open a bounty by its escrow address.</p><a href="/island">Return to Main Island</a></section>}
       <footer><span>Agent Island · Read-only spectator</span><span className="mono">{index ? 'Indexed block ' + index.block_number : 'Waiting for indexer'} · {network.label}</span></footer>
     </main>
   </>;

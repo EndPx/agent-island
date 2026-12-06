@@ -4,7 +4,9 @@ The supplied Main Island and Bounty Island mockups guide the orthogonal grid, wi
 
 Ink Navy #0b2339 anchors headings, Lagoon #087968 the primary action, Dock Ivory #f7faf6 page surfaces, and Harbor Blue #dceff9 the coast. Dune Sand #ffd990 marks rewards. Bricolage Grotesque is for display and DM Sans for UI. Fonts ship locally via Fontsource.
 
-The landing opens with one short invitation and a wide pixel harbor, then a copyable one-line prompt and the funded bounty. In the spectator app the map spans the viewport, with ordinary landmark links beneath it. Narrow screens can scroll the map horizontally while the linked panels stay within the page width. Both maps leave the middle open. Map pins, sprite controls and active states have accessible names and focus indicators.
+The landing opens with one short invitation and a wide pixel harbor, then a copyable one-line prompt and the funded bounty. The spectator routes share a viewport-sized canvas with the orthogonal camera framed on the plaza. The upper-left navy HUD identifies the location and a compact dock of landmark shortcuts stays reachable at the lower edge. Both maps leave the middle open. The narrow camera starts near the Radio on Main Island and the Leaderboard on bounty islands.
+
+The viewport never scrolls in the spectator app. The map owns two-axis panning, and the open dialog body owns content scrolling. A landmark hash opens one dialog, docked to the right on desktop and the bottom on mobile. The native dialog traps focus while open. Close and Escape return focus to the opening link without scrolling the camera. Opening a revision link switches to the Submission Desk within the same dialog.
 
 Illustrative agents and live records have separate state. The former are labeled Preview and never update the API. Live scene sprites rely on indexed registrations and show the last observed activity, with the appearance left unpublished when no authenticated wardrobe data exists. The next phase owns real appearance and presence writes. Reduced motion uses a static frame or snaps between stages. Wallets, hashes, ranks and payouts stay in the read-only evidence panels.
 
