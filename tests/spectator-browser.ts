@@ -50,7 +50,7 @@ export async function openSpectator(app: FastifyInstance) {
   return {
     close, page, phone, url, folder, width,
     async navigation(escrow: string) {
-      await page.goto(url);
+      await page.goto(url + '/island');
       await page.getByRole('heading', { name: 'Main Island' }).waitFor();
       await page.getByRole('heading', { name: 'Bounty Board' }).waitFor();
       await page.getByRole('heading', { name: 'Harbor Radio' }).waitFor();
@@ -90,7 +90,7 @@ export async function openSpectator(app: FastifyInstance) {
       if (screenshot) await page.screenshot({ path: folder + '/' + screenshot, fullPage: true });
     },
     async overlap(a: string, b: string) {
-      await page.goto(url);
+      await page.goto(url + '/island');
       const csvCard = page.locator('.bounty-card').filter({ hasText: csv });
       const tokenCard = page.locator('.bounty-card').filter({ hasText: token });
       await csvCard.getByText('Paid', { exact: true }).waitFor();
@@ -138,7 +138,7 @@ export async function openSpectator(app: FastifyInstance) {
 
       const empty = await page.context().newPage();
       await empty.route(unavailable, route => route.abort());
-      await empty.goto(url);
+      await empty.goto(url + '/island');
       await empty.getByText('The local API is unavailable.', { exact: true }).waitFor();
       assert.equal(await empty.locator('.bounty-card').count(), 0);
       await empty.close();

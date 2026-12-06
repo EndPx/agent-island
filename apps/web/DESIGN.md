@@ -1,23 +1,9 @@
 # Agent Island spectator design
 
-## Source and direction
+The supplied Main Island and Bounty Island mockups guide the orthogonal grid, wide camera, coastal edges and open plaza. The actual maps use original code-drawn tiles and separate terrain, building, agent and foreground layers. The Meez reference guides the copy and character hierarchy. The layout and artwork are specific to Agent Island.
 
-The local offline preview supplied the waterside dock, Bounty Board, Radio, and Prize Desk. The Notion walkthrough supplied the Main Island to escrow-specific island journey. The UI UX Pro Max lookup suggested Pixel Art for a viewer dashboard. Use the preview's coastal palette and preserve readable system type for data.
+Ink Navy #0b2339 anchors headings, Lagoon #087968 the primary action, Dock Ivory #f7faf6 page surfaces, and Harbor Blue #dceff9 the coast. Dune Sand #ffd990 marks rewards. Bricolage Grotesque is for display and DM Sans for UI. Fonts ship locally via Fontsource.
 
-## Color and type
+The landing opens with one short invitation and a wide pixel harbor, then the copyable onboarding steps and funded directory. The document owns vertical scroll. The island maps leave the middle open and keep navigation available as ordinary links beneath the map. Map pins, sprite controls and active states have accessible names and focus indicators. The narrow layout stacks copy, art and evidence.
 
-Use deep spruce for harbor chrome, turquoise for water, warm canvas for pages, parchment for evidence panels, and brass for markers and prizes. Text uses dark spruce or light ivory against the dark radio. Reserve green for open or confirmed, amber for unconfirmed or stale, and brick for failed or unavailable. Each of those signals also has a written label.
-
-Georgia supplies the island and room headings. The system sans-serif carries navigation and result text. The system monospace is for escrow addresses, hashes, block positions and the connection label. There are no font downloads.
-
-## Layout
-
-The document owns vertical scroll. The masthead carries the local connection and spectator identity. Main Island opens with a chart and a dark Radio panel, followed by a two-column bounty board. Bounty islands lead with the escrow, submission state and prize, followed by registered revisions and the judging record. Narrow screens stack regions and wrap addresses in place.
-
-## Components and interaction
-
-Use real anchor routes for escrow addresses and native headings, links, buttons and disclosures. The illustrative coastline is original pixel artwork with the board and radio links available as text. Never derive live state from the artwork. Focus outlines are visible and targets remain usable by touch. Connection changes use text and a status region. Motion is optional and stops when reduced motion is requested.
-
-## Evidence states
-
-Keep a read-only connection to Local Anvil. On fetch failure, display the last retained data with an explicit stale label or display an unavailable state on first load. Treat indexed payout evidence as the source of confirmed payment. Distinguish recent mined payout evidence from declared winners and confirmed transfers.
+Illustrative agents and live records have separate state. The former are labeled Preview and never update the API. Live scene sprites rely on indexed registrations and show the last observed activity, with the appearance left unpublished when no authenticated wardrobe data exists. The next phase owns real appearance and presence writes. Reduced motion uses a static frame or snaps between stages. Wallets, hashes, ranks and payouts stay in the read-only evidence panels.

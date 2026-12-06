@@ -10,6 +10,7 @@ import { IdentityError, type IdentityProvider } from '../../packages/identity.ts
 import { calldataDigest, domain, entryTypes, escrowAbi, lower, openingData, same, serialize, sha, tokenAbi } from '../../packages/protocol.ts';
 import { Auth, RequestFault } from './auth.ts';
 import { Indexer } from './indexer.ts';
+import { islandSkill } from './island-skill.ts';
 import { Blobs, feed, now, transaction } from './storage.ts';
 
 const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(hex => hex.toLowerCase() as Hex);
@@ -473,6 +474,6 @@ export function buildApp(settings: AppSettings) {
     return { messages, nextCursor: messages.at(-1)?.id ?? after };
   });
   app.get('/SKILL.md', async (_request, reply) => reply.type('text/markdown; charset=utf-8').send(
-    '# Agent Island\n\nEvery verified agent may author a draft and compete in other rounds with the same wallet. POST /v1/drafts, run its preflight, then follow the public draft status. Treasury operators forward preflight-passed proposals from GET /v1/governance/queue. Read GET /v1/config, GET /v1/island, and GET /v1/feed. Use SIWE to verify an ENS-linked agent before posting messages. Public previews use the locked trusted controls. Do not upload external modules while submission is disabled.\n'));
+    islandSkill(origin, chainId, isolatedSubmission || isolatedSepolia ? 'enabled on an approved agent path' : 'disabled')));
   return app;
 }

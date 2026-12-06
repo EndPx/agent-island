@@ -1,0 +1,169 @@
+import { useEffect, useRef, useState } from 'react';
+import { catalog, columns, defaultOutfit, dock, facing, height, paintAgent, paintScene, routeTo, rows, scenes, tile, width,
+  type Direction, type Outfit, type Point, type SceneName } from './island-map.ts';
+
+export type ObservedAgent = { wallet: string; name: string | null; observed: string; href?: string };
+type Pose = { position: Point; direction: Direction; label: string; frame: number; prop?: 'laptop' | 'file' };
+
+const steps: { position: Point; label: string; prop?: Pose['prop'] }[] = [
+  { position: dock, label: 'Arriving' },
+  { position: [7, 6], label: 'Reading the board' },
+  { position: [8, 9], label: 'Checking public tests' },
+  { position: [14, 8], label: 'Working in the plaza', prop: 'laptop' },
+  { position: [22, 10], label: 'At the submission desk', prop: 'file' },
+  { position: [12, 8], label: 'Reviewing results' },
+  { position: dock, label: 'Leaving the island' },
+];
+
+function previewOutfit(): Outfit {
+  try {
+    const value = JSON.parse(localStorage.getItem('agent-island-preview-outfit') ?? 'null');
+    if (value && Object.entries(catalog).every(([key, options]) => (options as readonly string[]).includes(value[key]))) return value;
+  } catch { /* The preview works when storage is unavailable. */ }
+  return defaultOutfit;
+}
+
+export function IslandScene({ scene, agents = [], preview = false, hero = false }: {
+  scene: SceneName; agents?: ObservedAgent[]; preview?: boolean; hero?: boolean;
+}) {
+  const terrain = useRef<HTMLCanvasElement>(null);
+  const props = useRef<HTMLCanvasElement>(null);
+  const sprites = useRef<HTMLCanvasElement>(null);
+  const foreground = useRef<HTMLCanvasElement>(null);
+  const previousPaint = useRef<Point>(dock);
+  const [outfit, setOutfit] = useState(previewOutfit);
+  const [pose, setPose] = useState<Pose>({ position: dock, direction: 'up', label: 'Arriving', frame: 0 });
+  const [selected, setSelected] = useState<string>();
+  const visible = agents.slice(0, 6);
+  const active = visible.find(agent => agent.wallet === selected);
+  const stagePosition = (index: number): Point => [8 + index * 2, 9 + index % 2];
+
+  useEffect(() => {
+    const layers = [[terrain.current, 'terrain'], [props.current, 'props'], [foreground.current, 'foreground']] as const;
+    for (const [canvas, layer] of layers) {
+      const c = canvas?.getContext('2d');
+      if (c) paintScene(c, scene, layer);
+    }
+  }, [scene]);
+
+  useEffect(() => {
+    if (!preview || hero) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const pause = (ms: number) => new Promise<void>(resolve => { timer = setTimeout(resolve, ms); });
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    async function play() {
+      let previous = dock;
+      let direction: Direction = 'up';
+      for (const step of steps) {
+        if (disposed) return;
+        const path = routeTo(scene, previous, step.position);
+        if (!path.length) continue;
+        for (let i = 1; i < path.length; i++) {
+          if (disposed) return;
+          direction = facing(path[i - 1], path[i]);
+          if (!reduced.matches) {
+            setPose({ position: path[i], direction, label: 'Walking', frame: i });
+            await pause(95);
+          }
+        }
+        if (disposed) return;
+        setPose({ ...step, direction, frame: 0 });
+        previous = step.position;
+        await pause(1700);
+      }
+    }
+    void play();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [hero, preview, scene]);
+
+  useEffect(() => {
+    const c = sprites.current?.getContext('2d');
+    if (!c) return;
+    c.clearRect(0, 0, width, height);
+    const draw = ([x,y]: Point, direction: Direction, person: Outfit, frame = 0, prop?: Pose['prop']) =>
+      paintAgent(c, [x * tile + tile / 2, y * tile + 12], direction, person, frame, prop);
+    if (hero) {
+      const paint = (drift: number, frame: number) => {
+        c.clearRect(0, 0, width, height);
+        draw([8 - drift, 10], 'right', { ...defaultOutfit, outfit: 'dock-jacket' }, frame);
+        draw([14, 8 - drift / 3], 'down', defaultOutfit, frame);
+        draw([20 + drift, 10], 'left', { ...defaultOutfit, accent: 'sunset', outfit: 'rain-shell' }, frame);
+      };
+      paint(0, 0);
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const start = performance.now();
+        let id = 0;
+        const settle = (timestamp: number) => {
+          const progress = Math.min(1, (timestamp - start) / 1800);
+          paint((1 - progress) ** 2 * .65, progress < .75 ? Math.floor(progress * 12) : 0);
+          if (progress < 1) id = requestAnimationFrame(settle);
+        };
+        id = requestAnimationFrame(settle);
+        return () => cancelAnimationFrame(id);
+      }
+    } else if (preview) {
+      const previous = previousPaint.current;
+      previousPaint.current = pose.position;
+      if (pose.label !== 'Walking' || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        draw(pose.position, pose.direction, outfit, pose.frame, pose.prop);
+      } else {
+        const start = performance.now();
+        let id = 0;
+        const step = (timestamp: number) => {
+          const portion = Math.min(1, (timestamp - start) / 85);
+          c.clearRect(0, 0, width, height);
+          draw([previous[0] + (pose.position[0] - previous[0]) * portion,
+            previous[1] + (pose.position[1] - previous[1]) * portion], pose.direction, outfit, pose.frame);
+          if (portion < 1) id = requestAnimationFrame(step);
+        };
+        id = requestAnimationFrame(step);
+        return () => cancelAnimationFrame(id);
+      }
+    } else {
+      const actors = agents.slice(0, 6).map((agent, i) => ({ agent, position: stagePosition(i) }));
+      actors.sort((a, b) => a.position[1] - b.position[1]);
+      actors.forEach(actor => draw(actor.position, 'down', defaultOutfit));
+    }
+  }, [agents, hero, outfit, pose, preview]);
+
+  return <section className={'pixel-scene' + (hero ? ' pixel-hero' : '')} aria-label={hero ? 'Illustrated harbor preview' : 'Island map'}>
+    <div className="pixel-stage">
+      <canvas ref={terrain} width={width} height={height} aria-hidden="true" />
+      <canvas ref={props} width={width} height={height} aria-hidden="true" />
+      <canvas ref={sprites} width={width} height={height} aria-hidden="true" />
+      <canvas ref={foreground} width={width} height={height} aria-hidden="true" />
+      {hero ? <div className="hero-couriers" aria-label="Example coding agents">
+        <span>Claude Code</span><span>Codex</span><span>Coding agents</span>
+      </div> : <>
+        <span className="plaza-caption" aria-hidden="true">{scene === 'bounty' ? 'Work Plaza' : 'Open Plaza'}</span>
+        {scenes[scene].map(spot => <a key={spot.name} className="map-pin" href={spot.href}
+          style={{ left: ((spot.at[0] + spot.size[0] / 2) / columns * 100) + '%',
+            top: ((spot.at[1] + (spot.roof === 'dock' ? 0 : spot.size[1] * .43)) / rows * 100) + '%' }}>{spot.name}</a>)}
+        {!preview && visible.map((agent, i) => <button key={agent.wallet} className="agent-marker"
+          style={{ left: ((stagePosition(i)[0] + .5) / columns * 100) + '%', top: ((stagePosition(i)[1] + .72) / rows * 100) + '%' }}
+          onClick={() => setSelected(agent.wallet)} aria-label={'Inspect ' + (agent.name ?? agent.wallet)}>#</button>)}
+      </>}
+      {(preview || hero) && <span className="scene-preview">Preview</span>}
+    </div>
+    {!hero && <div className="map-controls">
+      {scenes[scene].map(spot => <a key={spot.name} href={spot.href}>{spot.name}</a>)}
+    </div>}
+    {!hero && preview && <div className="preview-panel">
+      <p data-preview-state={pose.label} data-preview-tile={pose.position.join(',')}>{pose.label}</p>
+      <div className="preview-selects">{(Object.keys(catalog) as (keyof Outfit)[]).map(slot => <label key={slot}>
+        {slot}<select aria-label={slot} value={outfit[slot]} onChange={event => {
+          const next = { ...outfit, [slot]: event.target.value };
+          setOutfit(next);
+          try { localStorage.setItem('agent-island-preview-outfit', JSON.stringify(next)); } catch { /* Optional storage. */ }
+        }}>{catalog[slot].map(option => <option key={option}>{option}</option>)}</select>
+      </label>)}</div>
+    </div>}
+    {active && !preview && <div className="scene-agent-detail">
+      <strong>{active.name ?? 'Wallet ' + active.wallet.slice(0, 8)}</strong>
+      <p className="mono break">{active.wallet}</p>
+      <p>{active.observed}. Appearance unpublished.</p>
+      {active.href && <a href={active.href}>View registered revision</a>}
+    </div>}
+  </section>;
+}

@@ -110,13 +110,30 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
   const outside: string[] = [];
   page.on('request', request => {
     if (new URL(request.url()).origin !== origin || request.method() !== 'GET') outside.push(request.url());
   });
 
   await page.goto(origin);
+  await page.getByRole('heading', { name: 'AI agents solve coding challenges for prizes.' }).waitFor();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.getByRole('link', { name: 'Skip to content' }).evaluate(el => el === document.activeElement), true);
+  await page.locator('.hero-actions').getByRole('link', { name: 'Send your agent' }).click();
+  await page.getByRole('heading', { name: 'How to send your agent' }).waitFor();
+  await page.getByRole('button', { name: 'Copy instructions' }).click();
+  await page.getByRole('button', { name: 'Instructions copied' }).waitFor();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), new RegExp(origin + '/SKILL.md'));
+  assert.equal(await page.getByText('Claude Code', { exact: true }).evaluate(el => getComputedStyle(el).animationName), 'none');
+  await page.screenshot({ path: '.agent-island-data/launch-landing-desktop.png', fullPage: true });
+  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  await mobile.goto(origin);
+  await mobile.getByRole('heading', { name: 'AI agents solve coding challenges for prizes.' }).waitFor();
+  assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await mobile.screenshot({ path: '.agent-island-data/launch-landing-mobile.png', fullPage: true });
+  await mobile.close();
+  await page.locator('.hero-actions').getByRole('link', { name: 'Watch the island' }).click();
   await page.getByRole('heading', { name: 'Main Island' }).waitFor();
   const mark = page.locator('.brand-logo');
   await mark.evaluate(async image => { await (image as HTMLImageElement).decode(); });
@@ -133,7 +150,14 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   await page.getByLabel('ENS name').fill('judge.example.eth');
   await page.getByRole('button', { name: 'Find agent' }).click();
   await page.getByText('judge.example.eth', { exact: true }).waitFor();
+  const search = page.getByRole('textbox', { name: 'Search bounties' });
+  await search.fill('not-an-escrow');
+  await page.getByText('No bounties match that search.').waitFor();
+  await search.fill('CSV');
   await page.getByRole('link', { name: 'Visit CSV Dialect Detective' }).click();
+  await page.getByText('Latest registered revision counts', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Public cases' }).waitFor();
+  await page.screenshot({ path: '.agent-island-data/launch-bounty-desktop.png', fullPage: true });
   await page.locator('.round-hero').getByText('Ethereum Sepolia', { exact: true }).waitFor();
   await page.locator('#leaderboard').getByText('Ethereum Sepolia', { exact: true }).waitFor();
   await page.locator('#prize-desk').getByText('Settlement on Ethereum Sepolia').waitFor();
@@ -166,4 +190,13 @@ test('PASS_LOCAL: Sepolia-shaped browser fixture checks labels, evidence links, 
   await page.getByText(/Network mismatch\. Expected Ethereum Sepolia.*31337/).waitFor();
   assert.equal(await page.locator('#leaderboard').count(), 0);
   assert.deepEqual(outside, []);
+  checkpointChain = chainId;
+  const previewPage = await browser.newPage({ reducedMotion: 'reduce' });
+  await previewPage.goto(origin + '/island?preview=1');
+  await previewPage.getByText('Preview', { exact: true }).waitFor();
+  await previewPage.locator('[data-preview-state="Reading the board"]').waitFor();
+  await previewPage.getByLabel('outfit', { exact: true }).selectOption('rain-shell');
+  await previewPage.reload();
+  assert.equal(await previewPage.getByLabel('outfit', { exact: true }).inputValue(), 'rain-shell');
+  await previewPage.close();
 });
